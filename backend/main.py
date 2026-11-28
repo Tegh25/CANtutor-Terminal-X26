@@ -29,13 +29,15 @@ from starlette.datastructures import Headers
 from starlette.websockets import WebSocketClose
 
 from cut import commands as cmds
-from cut import config, library, media, orchestrate, style, transcribe  # noqa: F401  (orchestrate adds commands)
+from cut import config, guard, library, media, orchestrate, style, transcribe  # noqa: F401  (orchestrate adds commands)
 from cut.commands import CommandError, Ctx, live
 from cut.project import Project, store
 from cut.timeline import compute_plan, refine_words, sentences
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("cut.api")
+
+guard.check_exposure()  # won't start an internet-facing API without a token
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -73,10 +75,13 @@ class LocalOnly:
         return host in config.ALLOWED_HOSTS and (origin is None or origin in config.CORS_ORIGINS)
 
 
-app = FastAPI(title="Cut! backend", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="Cut! backend", version="0.1.0", lifespan=lifespan,
+              docs_url=None, redoc_url=None, openapi_url=None)  # no public map of the API
+# Last added runs first: LocalOnly (host/origin) -> CORS -> Guard (rate limit, token, size caps) -> routes.
+app.add_middleware(guard.Guard)
 app.add_middleware(CORSMiddleware, allow_origins=config.CORS_ORIGINS, allow_methods=["*"],
                    allow_headers=["*"])
-app.add_middleware(LocalOnly)  # added last, so it runs first
+app.add_middleware(LocalOnly)
 app.mount("/files", StaticFiles(directory=str(config.DATA_DIR)), name="files")
 
 runtime = {"latency_ms": config.LATENCY_MS}
@@ -153,7 +158,8 @@ def push_state(project: Project | None = None) -> None:
 
 
 def push_event(message: str, kind: str = "info", ok: bool = True, **extra) -> None:
-    hub.broadcast({"type": "event", "message": message, "kind": kind, "ok": ok, "at": time.time(), **extra})
+    hub.broadcast({"type": "event", "message": guard.scrub(message), "kind": kind, "ok": ok,
+                   "at": time.time(), **extra})
 
 
 # --------------------------------------------------------------------------- upload + processing
@@ -185,12 +191,13 @@ def _process(project: Project) -> None:
             project.save_transcript()
             push_state(project)
             try:
-                words, provider = transcribe.transcribe(audio)
+                words, provider = transcribe.transcribe(audio, duration=info["duration"])
                 words = refine_words(words, project.silences)
                 project.transcript = {"status": "done" if words else "unavailable", "words": words,
                                       "provider": provider}
             except transcribe.TranscriptionError as exc:
-                project.transcript = {"status": "failed", "words": [], "provider": None, "error": str(exc)}
+                project.transcript = {"status": "failed", "words": [], "provider": None,
+                                      "error": guard.scrub(str(exc))}
             project.save_transcript()
         else:
             project.transcript = {"status": "unavailable", "words": [], "provider": None, "error": "No audio track."}
@@ -208,7 +215,7 @@ def _process(project: Project) -> None:
     except Exception as exc:
         log.exception("processing failed")
         project.meta["status"] = "error"
-        project.meta["error"] = str(exc)
+        project.meta["error"] = guard.scrub(str(exc))
         project.save_meta()
         push_state(project)
         push_event(f"Processing failed: {exc}", "error", ok=False)
@@ -224,11 +231,38 @@ def _make_proxy(project: Project) -> None:
         log.warning("proxy failed, playing the original: %s", exc)
 
 
+# Clips are processed (ffmpeg, whisper) a couple at a time. Anything beyond that waits in line, and
+# the HTTP endpoints stop accepting new clips once the line is long, so nobody can pile up work.
+_slots = threading.BoundedSemaphore(max(1, config.PROCESSING_SLOTS))
+_pending = 0
+_pending_lock = threading.Lock()
+
+
+def _run_job(project: Project) -> None:
+    global _pending
+    try:
+        with _slots:
+            _process(project)
+    finally:
+        with _pending_lock:
+            _pending -= 1
+
+
 def _process_in_background(project: Project) -> None:
-    threading.Thread(target=_process, args=(project,), daemon=True).start()
+    global _pending
+    with _pending_lock:
+        _pending += 1
+    threading.Thread(target=_run_job, args=(project,), daemon=True).start()
 
 
 library.start_processing = _process_in_background
+
+
+def _check_capacity() -> None:
+    if _pending >= config.MAX_PENDING_JOBS:
+        raise HTTPException(429, "Still processing other clips. Try again in a minute.")
+    if library.free_space_mb() < config.MIN_FREE_MB:
+        raise HTTPException(507, "Not enough free disk space for another clip.")
 
 
 def _require_video_name(name: str) -> None:
@@ -238,35 +272,58 @@ def _require_video_name(name: str) -> None:
 
 @app.post("/api/upload")
 def upload(file: UploadFile = File(...)):
+    _check_capacity()
     if not file.filename:
         raise HTTPException(400, "No file.")
     _require_video_name(file.filename)
-    data = file.file.read()
-    if not data:
+    # Starlette has already spooled the body to a temp file (and the Guard middleware capped its
+    # size), so copy it straight to disk instead of holding the whole clip in memory.
+    file.file.seek(0, 2)
+    size = file.file.tell()
+    file.file.seek(0)
+    if size == 0:
         raise HTTPException(400, "Empty file.")
-    project = Project.create(file.filename, data=data)
+    if size > config.MAX_UPLOAD_MB * 1024 * 1024:
+        raise HTTPException(413, f"That file is over the {config.MAX_UPLOAD_MB:g} MB upload limit.")
+    project = Project.create(file.filename, fileobj=file.file)
     store.add(project)
-    threading.Thread(target=_process, args=(project,), daemon=True).start()
+    _process_in_background(project)
     push_event(f"Uploaded {file.filename}. Processing…", "upload")
     return {"ok": True, "id": project.id}
 
 
-@app.post("/api/import")
-def import_path(body: dict = Body(...)):
-    """Load a clip that is already on disk (e.g. found by VoiceOS in Finder)."""
-    path = Path(str(body.get("path", ""))).expanduser()
+def _import_file(path: Path) -> dict:
+    """Copy a video that is already on disk into a new project. The caller decides if the path is allowed."""
     if not path.is_file():
-        raise HTTPException(400, f"No file at {path}")
+        raise HTTPException(400, f"No file at {path.name}")
     _require_video_name(path.name)
     try:
         media.probe(path)  # check before copying anything into the served data folder
     except Exception as exc:
         raise HTTPException(400, f"Couldn't read {path.name} as a video.") from exc
+    _check_capacity()
     project = Project.create(path.name, src_path=path)
     store.add(project)
-    threading.Thread(target=_process, args=(project,), daemon=True).start()
+    _process_in_background(project)
     push_event(f"Imported {path.name}. Processing…", "upload")
     return {"ok": True, "id": project.id}
+
+
+@app.post("/api/import")
+def import_path(body: dict = Body(...)):
+    """Load a clip that is already on disk (e.g. found by VoiceOS in Finder).
+
+    Only files inside the library folders (Movies, Downloads, Desktop, samples/, cloud folders, or
+    CUT_LIBRARY_DIRS) are accepted, so the API can't be used to read videos from anywhere else.
+    """
+    path = Path(str(body.get("path", ""))).expanduser()
+    if not path.is_file():
+        raise HTTPException(400, f"No file at {path.name}")
+    _require_video_name(path.name)
+    if not library.in_library(path):
+        raise HTTPException(403, "That file isn't in a folder Cut! opens videos from. "
+                                 "Add its folder to CUT_LIBRARY_DIRS in backend/.env.")
+    return _import_file(path)
 
 
 SAMPLE_CLIP = config.BACKEND_DIR.parent / "samples" / "demo.mp4"
@@ -283,7 +340,7 @@ def load_sample():
                 raise HTTPException(500, "Couldn't generate the sample clip. Drop in your own video instead.")
         else:
             raise HTTPException(404, "No sample clip on this machine. Drop in your own video instead.")
-    return import_path({"path": str(SAMPLE_CLIP)})
+    return _import_file(SAMPLE_CLIP)  # a fixed path inside the repo, so it skips the library-folder check
 
 
 @app.get("/api/state")
@@ -363,7 +420,7 @@ def run_command(name: str, body: dict | None = Body(default=None)):
     except Exception as exc:  # unexpected: still give the user a sentence
         log.exception("command %s failed", name)
         push_event(f"{name} failed: {exc}", name, ok=False)
-        return JSONResponse({"ok": False, "error": f"{name} failed: {exc}"}, status_code=500)
+        return JSONResponse({"ok": False, "error": guard.scrub(f"{name} failed: {exc}")}, status_code=500)
     push_state()  # the command may have switched projects
     extra = {}
     if out.get("seek") is not None:
@@ -395,13 +452,20 @@ def observe(body: dict = Body(...)):
 
 @app.websocket("/ws")
 async def ws_endpoint(ws: WebSocket):
+    if len(hub.sockets) >= config.MAX_SOCKETS:
+        await ws.close(code=1013)  # try again later
+        return
     await ws.accept()
     hub.sockets.add(ws)
     live.clients = len(hub.sockets)
     try:
         await ws.send_text(json.dumps(state_payload(store.current())))
         while True:
-            msg = json.loads(await ws.receive_text())
+            raw = await ws.receive_text()
+            if len(raw) > config.MAX_WS_MESSAGE_BYTES:  # the editor only sends tiny playhead/hover messages
+                await ws.close(code=1009)
+                return
+            msg = json.loads(raw)
             kind = msg.get("type")
             if kind == "playhead":
                 live.playhead = {"src": float(msg.get("src", 0)), "out": float(msg.get("out", 0)),

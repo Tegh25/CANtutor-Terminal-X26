@@ -16,7 +16,7 @@ if (-not (Test-Path (Join-Path $Root "web\node_modules"))) { Push-Location (Join
 if (-not (Test-Path (Join-Path $Root "voiceos-integration\node_modules"))) { Push-Location (Join-Path $Root "voiceos-integration"); bun install; Pop-Location }
 
 $backend = Start-Process -PassThru -NoNewWindow -WorkingDirectory (Join-Path $Root "backend") $py `
-  -ArgumentList "-m", "uvicorn", "main:app", "--host", "127.0.0.1", "--port", "8000"
+  -ArgumentList "-m", "uvicorn", "main:app", "--host", "127.0.0.1", "--port", "8000", "--ws-max-size", "65536"
 $web = Start-Process -PassThru -NoNewWindow -WorkingDirectory (Join-Path $Root "web") "npm.cmd" -ArgumentList "run", "dev"
 
 Write-Host ""

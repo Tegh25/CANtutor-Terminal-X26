@@ -13,7 +13,7 @@ import re
 
 import httpx
 
-from . import config
+from . import config, guard
 from .timeline import norm_word
 
 log = logging.getLogger("cut.llm")
@@ -35,6 +35,17 @@ def _parse_json(text: str) -> dict | None:
 
 
 def ask_json(system_prompt: str, content: str) -> dict | None:
+    """One paid model call. None means "no answer": no key, over budget, or the provider failed.
+
+    Callers then use their keyword/heuristic fallback, so a spent budget degrades quality, not function.
+    """
+    if not (config.BACKBOARD_API_KEY or config.OPENAI_API_KEY):
+        return None
+    blocked = guard.spend("llm")
+    if blocked:
+        log.warning("model call skipped: %s", blocked)
+        return None
+    content = content[: config.MAX_LLM_CHARS]  # footage speech is untrusted and can be arbitrarily long
     if config.BACKBOARD_API_KEY:
         try:
             r = httpx.post(

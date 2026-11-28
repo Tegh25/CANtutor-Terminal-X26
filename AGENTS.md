@@ -35,6 +35,17 @@ Folder-specific rules live next to the code: [`voiceos-integration/AGENTS.md`](v
 
 `CUT_TRANSCRIBER=auto` tries Backboard → OpenAI → local faster-whisper → none. Backboard only returns word timestamps when the options are nested under `voice.stt.provider_options.openai`; otherwise Cut! spreads the plain text over detected speech (`provider: backboard~`), which is approximate. Use `pip install -r backend/requirements-local.txt` + `CUT_TRANSCRIBER=local` to test word-level features without spending Backboard credits. `backend/.env` holds real keys and is git-ignored; never print or commit it.
 
+## Backend abuse protection (don't undo it)
+
+The API spends the user's Backboard credits, so `backend/cut/guard.py` rate-limits, size-caps and (optionally) token-gates every request. README section "Security and abuse protection" has the table. Rules:
+
+- Any new paid provider call must go through `guard.spend("stt" | "llm" | "memory")` and fall back to a free path when it returns a reason. Never call Backboard/OpenAI directly from an endpoint.
+- Any new route that uploads, imports, exports or downloads belongs in `guard._is_heavy`. Any new file-path input must pass `library.in_library()`.
+- Don't make `/api/import` accept arbitrary paths, don't re-enable `/docs`, and don't loosen `LocalOnly` or `CUT_ALLOWED_HOSTS` to "make a deploy work": set `CUT_API_TOKEN` instead (the backend refuses to start with remote hosts and no token).
+- Scrub with `guard.scrub()` before returning provider errors to the UI. Never log keys or the token.
+- Browser-side token is `NEXT_PUBLIC_CUT_API_TOKEN` (visible to anyone who loads the page: private setups only). VoiceOS side is the integration's **Cut! API token** preference (`CUT_API_TOKEN`).
+- Tests: `backend/tests/conftest.py` raises the rate limits for the end-to-end suites; `test_guard.py` lowers them per test. New endpoints should get a case in `test_guard.py`.
+
 ## Testing without VoiceOS
 
 - Type commands in the studio's command bar (press `/`), or call the backend directly: `POST /api/cmd/<tool>` with `{"args": {...}, "source": "web"}`.
