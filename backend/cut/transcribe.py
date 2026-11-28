@@ -1,0 +1,292 @@
+"""Footage transcription with word timestamps.
+
+Provider order for CUT_TRANSCRIBER=auto: Backboard.io (spec default) ->
+direct OpenAI Whisper -> local faster-whisper (offline, optional install) ->
+none. With "none", Cut! still works: cuts snap to pauses, dead air is
+removed from silence detection, and only word-level features are disabled.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from . import config
+
+log = logging.getLogger("cut.transcribe")
+
+
+class TranscriptionError(RuntimeError):
+    pass
+
+
+# Whisper drops disfluencies unless the prompt contains some; we need the "um"s.
+FILLER_PROMPT = "Um, uh, so, like, you know."
+
+
+def _clean(words: list[dict]) -> list[dict]:
+    out = []
+    for w in words:
+        text = str(w.get("word", w.get("text", ""))).strip()
+        try:
+            start, end = float(w["start"]), float(w["end"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if text and end >= start:
+            out.append({"text": text, "start": round(start, 3), "end": round(max(end, start + 0.02), 3)})
+    out.sort(key=lambda x: x["start"])
+    return out
+
+
+def _find_words(obj: Any) -> list[dict] | None:
+    """Backboard nests the provider's verbose_json; find the first word list anywhere in it."""
+    if isinstance(obj, dict):
+        words = obj.get("words")
+        if isinstance(words, list) and words and isinstance(words[0], dict) and "start" in words[0]:
+            return words
+        for v in obj.values():
+            found = _find_words(v)
+            if found:
+                return found
+    elif isinstance(obj, list):
+        for v in obj:
+            found = _find_words(v)
+            if found:
+                return found
+    elif isinstance(obj, str) and obj.strip().startswith("{"):
+        try:
+            return _find_words(json.loads(obj))
+        except json.JSONDecodeError:
+            return None
+    return None
+
+
+def punctuate(words: list[dict], text: str) -> list[dict]:
+    """Whisper's word list drops punctuation; copy it back from the punctuated transcript
+    so sentence boundaries (delete this part, make this the hook, find) are accurate."""
+    if not text or any(re.search(r"[.!?,]$", w["text"]) for w in words):
+        return words
+    tokens = text.split()
+    norm = lambda t: re.sub(r"[^a-z0-9']", "", t.lower())
+    j = 0
+    for w in words:
+        target = norm(w["text"])
+        for k in range(j, min(j + 4, len(tokens))):  # tolerate small mismatches
+            if norm(tokens[k]) == target:
+                trail = re.search(r"[.!?,;:]+$", tokens[k])
+                if trail:
+                    w["text"] = w["text"].rstrip() + trail.group(0)
+                j = k + 1
+                break
+    return words
+
+
+class NoTimings(TranscriptionError):
+    """The provider returned text but no word timestamps."""
+
+    def __init__(self, message: str, text: str):
+        super().__init__(message)
+        self.text = text
+
+
+def _find_transcript(obj: Any) -> str:
+    if isinstance(obj, dict):
+        t = obj.get("transcript")
+        if isinstance(t, str) and t.strip():
+            return t.strip()
+        for v in obj.values():
+            found = _find_transcript(v)
+            if found:
+                return found
+    elif isinstance(obj, list):
+        for v in obj:
+            found = _find_transcript(v)
+            if found:
+                return found
+    return ""
+
+
+def _backboard(audio: Path) -> list[dict]:
+    # Provider options must be nested under provider_options.<provider>; options placed
+    # directly on `stt` are ignored and Backboard then returns provider_output: null.
+    voice = {"stt": {
+        "provider": "openai",
+        "model": "whisper-1",
+        "provider_options": {"openai": {
+            "response_format": "verbose_json",
+            "timestamp_granularities": ["word"],
+            "prompt": FILLER_PROMPT,
+        }},
+    }}
+    if config.TRANSCRIBE_LANGUAGE:
+        voice["stt"]["language"] = config.TRANSCRIBE_LANGUAGE
+    with audio.open("rb") as fh:
+        r = httpx.post(
+            f"{config.BACKBOARD_URL}/threads/messages",
+            headers={"X-API-Key": config.BACKBOARD_API_KEY},
+            data={"voice": json.dumps(voice), "send_to_llm": "false", "content": "Transcribe this footage."},
+            files={"audio_file": (audio.name, fh, "audio/mpeg")},
+            timeout=180,
+        )
+    if r.status_code >= 400:
+        raise TranscriptionError(f"Backboard STT returned {r.status_code}: {r.text[:200]}")
+    body = r.json()
+    words = _find_words(body)
+    if not words:
+        raise NoTimings("Backboard STT returned a transcript without word timestamps.", _find_transcript(body))
+    return punctuate(_clean(words), _find_transcript(body))
+
+
+def estimate_words(text: str, audio: Path) -> list[dict]:
+    """Last resort: spread a plain transcript over the non-silent parts of the audio.
+
+    Timing is approximate (cuts still snap to real pauses), but fillers, find,
+    hooks and word captions keep working when no provider returns timestamps.
+    """
+    from . import media
+
+    tokens = text.split()
+    if not tokens:
+        return []
+    proc = subprocess.run([config.FFPROBE, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
+                           str(audio)], capture_output=True, text=True, timeout=60)
+    duration = float(proc.stdout.strip() or 0)
+    if duration <= 0:
+        return []
+    silences = media.detect_silences(audio, min_duration=0.35)
+    speech, cur = [], 0.0
+    for a, b in silences:
+        if a - cur > 0.05:
+            speech.append([cur, a])
+        cur = max(cur, b)
+    if duration - cur > 0.05:
+        speech.append([cur, duration])
+    total = sum(b - a for a, b in speech)
+    weights = [len(t) + 2 for t in tokens]
+    per = total / sum(weights)
+    words, seg, pos = [], 0, speech[0][0]
+    for tok, w in zip(tokens, weights):
+        length = w * per
+        while seg < len(speech) - 1 and pos + length * 0.5 > speech[seg][1]:
+            seg += 1
+            pos = speech[seg][0]
+        start = max(pos, speech[seg][0])
+        end = min(start + length, speech[seg][1])
+        words.append({"text": tok, "start": round(start, 3), "end": round(max(end, start + 0.05), 3)})
+        pos = end
+    return words
+
+
+def _openai(audio: Path) -> list[dict]:
+    with audio.open("rb") as fh:
+        r = httpx.post(
+            "https://api.openai.com/v1/audio/transcriptions",
+            headers={"Authorization": f"Bearer {config.OPENAI_API_KEY}"},
+            data={"model": "whisper-1", "response_format": "verbose_json", "timestamp_granularities[]": "word",
+                  "prompt": FILLER_PROMPT},
+            files={"file": (audio.name, fh, "audio/mpeg")},
+            timeout=180,
+        )
+    if r.status_code >= 400:
+        raise TranscriptionError(f"OpenAI STT returned {r.status_code}: {r.text[:200]}")
+    body = r.json()
+    words = body.get("words") or []
+    if not words:
+        raise NoTimings("OpenAI STT returned no word timestamps.", body.get("text", ""))
+    return punctuate(_clean(words), body.get("text", ""))
+
+
+_MODEL_CACHE: dict = {}
+
+
+def _local_model(cls):
+    """Load the local model once per process (it takes a few seconds)."""
+    if config.LOCAL_WHISPER_MODEL not in _MODEL_CACHE:
+        _MODEL_CACHE[config.LOCAL_WHISPER_MODEL] = cls(config.LOCAL_WHISPER_MODEL, device="cpu", compute_type="int8")
+    return _MODEL_CACHE[config.LOCAL_WHISPER_MODEL]
+
+
+def _local(audio: Path) -> list[dict]:
+    try:
+        from faster_whisper import WhisperModel  # type: ignore
+    except ImportError as exc:  # pragma: no cover - optional dependency
+        raise TranscriptionError("faster-whisper is not installed (pip install -r requirements-local.txt).") from exc
+    import subprocess
+
+    import numpy as np
+
+    # Decode with ffmpeg ourselves: faster-whisper's PyAV path breaks across `av` releases.
+    pcm = subprocess.run(
+        [config.FFMPEG, "-v", "error", "-i", str(audio), "-f", "f32le", "-ac", "1", "-ar", "16000", "-"],
+        capture_output=True, check=True, timeout=300,
+    ).stdout
+    samples = np.frombuffer(pcm, dtype=np.float32)
+    model = _local_model(WhisperModel)
+    segments, _ = model.transcribe(samples, word_timestamps=True, vad_filter=False,
+                                   initial_prompt=FILLER_PROMPT)
+    words = []
+    for seg in segments:
+        for w in seg.words or []:
+            words.append({"word": w.word, "start": w.start, "end": w.end})
+    return _clean(words)
+
+
+def available_providers() -> list[str]:
+    order = []
+    if config.BACKBOARD_API_KEY:
+        order.append("backboard")
+    if config.OPENAI_API_KEY:
+        order.append("openai")
+    try:
+        import faster_whisper  # type: ignore  # noqa: F401
+        order.append("local")
+    except ImportError:
+        pass
+    return order
+
+
+def transcribe(audio: Path) -> tuple[list[dict], str]:
+    """Returns (words, provider).
+
+    Tries each available provider in order and moves on whenever one fails or
+    returns no word timestamps. If a provider produced text but nobody produced
+    timings, the text is spread over the speech to estimate them ("<provider>~").
+    Raises TranscriptionError only when nothing at all could be transcribed.
+    """
+    forced = config.TRANSCRIBER
+    if forced == "none":
+        return [], "none"
+    if forced in {"backboard", "openai", "local"}:
+        providers = [forced] + [p for p in available_providers() if p != forced]
+    else:
+        providers = available_providers()
+    fns = {"backboard": _backboard, "openai": _openai, "local": _local}
+    errors: list[str] = []
+    text_only: tuple[str, str] | None = None
+    for name in providers:
+        try:
+            words = fns[name](audio)
+            log.info("transcribed %s words via %s", len(words), name)
+            return words, name
+        except NoTimings as exc:
+            log.warning("%s returned no word timestamps; trying the next provider", name)
+            errors.append(f"{name}: {exc}")
+            if exc.text and text_only is None:
+                text_only = (exc.text, name)
+        except Exception as exc:  # try the next provider
+            log.warning("transcription via %s failed: %s", name, exc)
+            errors.append(f"{name}: {exc}")
+    if text_only:
+        words = estimate_words(text_only[0], audio)
+        if words:
+            log.info("estimated timings for %s words from %s text", len(words), text_only[1])
+            return words, f"{text_only[1]}~"
+    if errors:
+        raise TranscriptionError("; ".join(errors))
+    return [], "none"

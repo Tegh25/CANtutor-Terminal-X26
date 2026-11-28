@@ -1,0 +1,21 @@
+{
+  "name": "cut-voiceos-integration",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Cut! VoiceOS integration: MCP server (local-mcp, stdio) that turns voice into video edits.",
+  "scripts": {
+    "start": "bun server.ts",
+    "verify": "bun verify.ts",
+    "validate": "bun validate.ts voiceos.integration.json",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "typescript": "^7.0.2"
+  }
+}

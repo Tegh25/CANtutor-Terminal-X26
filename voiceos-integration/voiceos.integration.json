@@ -1,0 +1,997 @@
+{
+  "schemaVersion": 1,
+  "id": "com.cantutor.cut",
+  "version": "0.1.0",
+  "name": "Cut!",
+  "summary": "Edit video by voice while it plays. Listens for editing commands like cut, zoom here and slow-mo.",
+  "description": "Direct your video like a film director. Open the Cut! editor, press play, and say **Cut**, **Zoom here**, **Slow-mo this**, **Remove the dead air**, **Make this the hook** or **Export for TikTok**. Cut! listens to your Agent Mode transcript only for editing commands while a browser is in front, and uses finished turns to learn your editing style.",
+  "icon": "icon.svg",
+  "homepage": "https://github.com/Tegh25/CANtutor-Terminal-X26",
+  "repository": "https://github.com/Tegh25/CANtutor-Terminal-X26",
+  "categories": [
+    "video",
+    "creator",
+    "editing"
+  ],
+  "publisher": {
+    "id": "pub_cantutor",
+    "name": "Cut! team"
+  },
+  "runtime": {
+    "kind": "local-mcp",
+    "command": "bun",
+    "args": [
+      "server.ts"
+    ]
+  },
+  "permissions": [
+    {
+      "kind": "network",
+      "domains": [
+        "localhost",
+        "127.0.0.1"
+      ]
+    },
+    {
+      "kind": "background"
+    },
+    {
+      "kind": "notify"
+    },
+    {
+      "kind": "transcript",
+      "scope": "agent"
+    }
+  ],
+  "hooks": {
+    "transcript": {
+      "apps": [
+        "com.google.Chrome",
+        "com.apple.Safari",
+        "company.thebrowser.Browser",
+        "org.mozilla.firefox",
+        "com.microsoft.edgemac",
+        "com.brave.Browser"
+      ]
+    },
+    "turnComplete": {}
+  },
+  "preferences": [
+    {
+      "name": "CUT_API_URL",
+      "title": "Cut! backend URL",
+      "description": "Where the Cut! backend runs. Start it with scripts/dev.sh; the default works on the same Mac.",
+      "type": "text",
+      "default": "http://localhost:8000",
+      "placeholder": "http://localhost:8000"
+    },
+    {
+      "name": "CUT_FAST_HOOK",
+      "title": "Instant commands",
+      "description": "Handle short commands (cut, zoom here, slow-mo, undo) directly from the transcript so the agent never runs. Fastest and most accurate timing.",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "name": "CUT_HOOK_OVERHEAD_MS",
+      "title": "Timing offset (ms)",
+      "description": "Extra milliseconds subtracted on top of your spoken command's length. Raise it if cuts land late.",
+      "type": "number",
+      "default": 350
+    }
+  ],
+  "asr": {
+    "vocabulary": [
+      "Cut",
+      "zoom here",
+      "slow-mo",
+      "dead air",
+      "make this the hook",
+      "do my usual",
+      "TikTok",
+      "Reels",
+      "reframe",
+      "B-roll"
+    ]
+  },
+  "tools": [
+    {
+      "name": "cut_here",
+      "title": "Cut here",
+      "description": "Split the video at the moment currently playing in the Cut! editor (snapped to the nearest gap between words). Non-destructive and undoable. Use when the user says 'cut', 'cut here', or 'split this' while editing video.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "delete_here",
+      "title": "Delete this part",
+      "description": "Remove the part of the video the user is pointing at in the Cut! editor, or the sentence playing right now. Undoable. Use when the user says 'delete this', 'delete this part', 'remove this', or 'cut this out'.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "string",
+            "enum": [
+              "word",
+              "sentence",
+              "clip"
+            ],
+            "description": "How much to delete: one word, the current sentence (default), or the clip between two cuts."
+          }
+        }
+      }
+    },
+    {
+      "name": "zoom_here",
+      "title": "Zoom here",
+      "description": "Add a punch-in zoom at the moment currently playing in the Cut! editor. Undoable. Use when the user says 'zoom here', 'zoom in', or 'punch in'.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scale": {
+            "type": "number",
+            "minimum": 1.05,
+            "maximum": 3,
+            "description": "Zoom factor, default 1.3."
+          },
+          "duration": {
+            "type": "number",
+            "minimum": 0.3,
+            "maximum": 10,
+            "description": "Seconds the zoom lasts, default 1.2."
+          }
+        }
+      }
+    },
+    {
+      "name": "slowmo_here",
+      "title": "Slow-mo this",
+      "description": "Slow down the moment currently playing in the Cut! editor. Undoable. Use when the user says 'slow-mo this', 'slow this down', or 'slow motion here'.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rate": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 1,
+            "description": "Playback speed, default 0.5 (half speed)."
+          },
+          "duration": {
+            "type": "number",
+            "minimum": 0.3,
+            "maximum": 10,
+            "description": "Seconds of source video to slow down, default 1.5."
+          }
+        }
+      }
+    },
+    {
+      "name": "speed_clip",
+      "title": "Speed up clip",
+      "description": "Change the speed of the clip the user is pointing at (or the clip playing now) in the Cut! editor. Undoable. Use when the user says 'speed this up', 'make this faster', or 'play this at 2x'.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rate": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 4,
+            "description": "Playback speed, default 1.5."
+          }
+        }
+      }
+    },
+    {
+      "name": "caption_here",
+      "title": "Caption here",
+      "description": "Add a pop-up text caption at the moment currently playing in the Cut! editor. Undoable. Use when the user says 'caption ... here', 'put ... on screen', or 'add text ...'.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "description": "Exactly what the caption should say."
+          },
+          "style": {
+            "type": "string",
+            "enum": [
+              "pop",
+              "pop-yellow"
+            ],
+            "description": "Caption look; pop-yellow for yellow text."
+          },
+          "duration": {
+            "type": "number",
+            "minimum": 0.5,
+            "maximum": 8,
+            "description": "Seconds on screen, default 1.6."
+          }
+        },
+        "required": [
+          "text"
+        ]
+      }
+    },
+    {
+      "name": "edit_caption",
+      "title": "Change caption",
+      "description": "Change the caption the user is pointing at (or the most recent one) in the Cut! editor: size, color or text. Use when the user says 'bigger', 'smaller', 'make this red', or 'change the caption to ...'.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "size": {
+            "type": "string",
+            "enum": [
+              "bigger",
+              "smaller"
+            ],
+            "description": "Make the caption bigger or smaller."
+          },
+          "color": {
+            "type": "string",
+            "description": "A color name like red, yellow, white, or a hex code."
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "New caption text, only if the user dictated new wording."
+          }
+        }
+      }
+    },
+    {
+      "name": "mark_here",
+      "title": "Mark this",
+      "description": "Drop a marker at the moment currently playing in the Cut! editor, to come back to later. Use when the user says 'mark this', 'mark here', 'bad take', or 'keep that'.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "Optional label, e.g. 'bad take' or 'keep'."
+          }
+        }
+      }
+    },
+    {
+      "name": "nudge_last",
+      "title": "Nudge last edit",
+      "description": "Move the most recent cut, zoom, slow-mo or caption a little earlier or later, to fix one that landed off the beat. Use when the user says 'earlier', 'a bit earlier', 'later', 'too late', or 'too early'.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "direction": {
+            "type": "string",
+            "enum": [
+              "earlier",
+              "later"
+            ],
+            "description": "Which way to move the edit."
+          },
+          "seconds": {
+            "type": "number",
+            "minimum": 0.05,
+            "maximum": 3,
+            "description": "How far, default 0.3 seconds."
+          }
+        },
+        "required": [
+          "direction"
+        ]
+      }
+    },
+    {
+      "name": "remove_fillers",
+      "title": "Remove dead air",
+      "description": "Strip filler words (um, uh) and long pauses from the whole video in the Cut! editor. Use when the user says 'remove the dead air', 'remove every um', 'tighten it up', or 'clean it up'.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "include_silence": {
+            "type": "boolean",
+            "description": "Also cut pauses longer than about half a second (default true)."
+          }
+        }
+      },
+      "confirmation": {
+        "schemaVersion": 1,
+        "root": {
+          "type": "card",
+          "title": "Remove ums and dead air",
+          "children": [
+            {
+              "type": "text",
+              "text": "Cuts every um and uh from the whole video. You can undo it.",
+              "variant": "caption",
+              "color": "muted"
+            },
+            {
+              "type": "toggle",
+              "bind": "{{include_silence}}",
+              "label": "Also cut long pauses"
+            }
+          ],
+          "footer": [
+            {
+              "type": "actions",
+              "items": [
+                {
+                  "label": "Cancel",
+                  "role": "cancel"
+                },
+                {
+                  "label": "Clean it up",
+                  "role": "confirm",
+                  "color": "accent"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "find",
+      "title": "Find a moment",
+      "description": "Search what is said in the video and jump the Cut! player there. Read-only. Use when the user says 'find where I talk about ...', 'go to the part about ...', or 'where do I mention ...'.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "description": "What to look for, in the user's words."
+          }
+        },
+        "required": [
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "make_hook",
+      "title": "Make this the hook",
+      "description": "Move a section of the video to the very start as the hook: the sentence the user is pointing at, the one playing now, or the one matching a description. Use when the user says 'make this the hook', 'make that the hook', or 'open with the part about ...'.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Optional: what the hook is about. Leave empty when the user says 'this' or 'that'."
+          }
+        }
+      },
+      "confirmation": {
+        "schemaVersion": 1,
+        "root": {
+          "type": "card",
+          "title": "Move to the start as the hook",
+          "children": [
+            {
+              "type": "text",
+              "text": "Moves a section to the opening of the video. Leave the field empty to use what you're pointing at.",
+              "variant": "caption",
+              "color": "muted"
+            },
+            {
+              "type": "textField",
+              "bind": "{{query}}",
+              "label": "About",
+              "placeholder": "the part you're pointing at"
+            }
+          ],
+          "footer": [
+            {
+              "type": "actions",
+              "items": [
+                {
+                  "label": "Cancel",
+                  "role": "cancel"
+                },
+                {
+                  "label": "Make it the hook",
+                  "role": "confirm",
+                  "color": "accent"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "set_caption_style",
+      "title": "Caption style",
+      "description": "Turn on word-by-word animated captions for the whole video and set their look; optionally highlight punchlines. Undoable. Use when the user says 'TikTok-style captions', 'add captions', 'yellow on punchlines', or 'make the captions white'.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "preset": {
+            "type": "string",
+            "enum": [
+              "pop",
+              "tiktok",
+              "clean"
+            ],
+            "description": "Caption look, default tiktok."
+          },
+          "color": {
+            "type": "string",
+            "description": "Main text color name or hex."
+          },
+          "highlight": {
+            "type": "string",
+            "description": "Highlight color name or hex, e.g. yellow."
+          },
+          "punchlines": {
+            "type": "boolean",
+            "description": "Highlight only the punchline words (true when the user mentions punchlines)."
+          },
+          "auto": {
+            "type": "boolean",
+            "description": "Word-by-word captions on (default true) or off."
+          }
+        }
+      }
+    },
+    {
+      "name": "reframe",
+      "title": "Reframe",
+      "description": "Change the video's aspect ratio. Undoable. Use when the user says 'make it vertical' (9:16), 'make it square' (1:1), or 'make it landscape' (16:9).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "aspect": {
+            "type": "string",
+            "enum": [
+              "9:16",
+              "1:1",
+              "16:9",
+              "source"
+            ],
+            "description": "Target aspect ratio."
+          }
+        },
+        "required": [
+          "aspect"
+        ]
+      }
+    },
+    {
+      "name": "apply_style",
+      "title": "Do my usual",
+      "description": "Apply a saved editing style (dead air, captions, framing) to the whole video in one go. Use when the user says 'do my usual', 'apply my style', or 'edit it like last time'.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Style name, default 'usual'."
+          }
+        }
+      },
+      "confirmation": {
+        "schemaVersion": 1,
+        "root": {
+          "type": "card",
+          "title": "Apply your style",
+          "children": [
+            {
+              "type": "text",
+              "text": "Applies your saved cleanup, captions and framing to the whole video. You can undo each step.",
+              "variant": "caption",
+              "color": "muted"
+            },
+            {
+              "type": "textField",
+              "bind": "{{name}}",
+              "label": "Style",
+              "placeholder": "usual"
+            }
+          ],
+          "footer": [
+            {
+              "type": "actions",
+              "items": [
+                {
+                  "label": "Cancel",
+                  "role": "cancel"
+                },
+                {
+                  "label": "Apply style",
+                  "role": "confirm",
+                  "color": "accent"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "save_style",
+      "title": "Save my style",
+      "description": "Save how the current video is edited (dead air, captions, framing) as a reusable style. Use when the user says 'save my style', 'save this as my usual', or 'remember this look'.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Style name, default 'usual'."
+          }
+        }
+      },
+      "confirmation": {
+        "schemaVersion": 1,
+        "root": {
+          "type": "card",
+          "title": "Save editing style",
+          "children": [
+            {
+              "type": "textField",
+              "bind": "{{name}}",
+              "label": "Name",
+              "placeholder": "usual"
+            }
+          ],
+          "footer": [
+            {
+              "type": "actions",
+              "items": [
+                {
+                  "label": "Cancel",
+                  "role": "cancel"
+                },
+                {
+                  "label": "Save style",
+                  "role": "confirm",
+                  "color": "accent"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "undo",
+      "title": "Undo",
+      "description": "Undo the last edit in the Cut! editor. Use when the user says 'undo', 'undo that', or 'go back'.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "redo",
+      "title": "Redo",
+      "description": "Redo the last undone edit in the Cut! editor. Use when the user says 'redo' or 'put it back'.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "status",
+      "title": "Edit status",
+      "description": "Show the current edit: length before and after, number of edits, and the frame at the playhead. Read-only. Use when the user asks 'how long is it now', 'what have I done', or 'show me the edit'.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "playback",
+      "title": "Play / pause",
+      "description": "Control playback in the Cut! editor: play, pause, restart from the top, go back or skip ahead a few seconds. Instantly reversible, so no confirmation. Use when the user says 'play', 'pause', 'stop', 'from the top', 'go back five seconds', or 'skip ahead'.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "play",
+              "pause",
+              "restart",
+              "back",
+              "forward"
+            ],
+            "description": "What to do."
+          },
+          "seconds": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 60,
+            "description": "For back/forward: how many seconds, default 5."
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "export",
+      "title": "Export video",
+      "description": "Render the finished video for a platform and save it as an MP4. TikTok, Reels and Shorts export vertical 1080×1920. Use when the user says 'export', 'export for TikTok', 'render it', or 'I'm done'.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "platform": {
+            "type": "string",
+            "enum": [
+              "tiktok",
+              "reels",
+              "shorts",
+              "youtube"
+            ],
+            "description": "Where the video is going."
+          }
+        },
+        "required": [
+          "platform"
+        ]
+      },
+      "execution": {
+        "mode": "background",
+        "estimatedDurationMs": 30000
+      },
+      "confirmation": {
+        "schemaVersion": 1,
+        "root": {
+          "type": "card",
+          "title": "Export video",
+          "children": [
+            {
+              "type": "select",
+              "bind": "{{platform}}",
+              "label": "Platform",
+              "required": true,
+              "options": [
+                {
+                  "label": "TikTok (9:16)",
+                  "value": "tiktok"
+                },
+                {
+                  "label": "Instagram Reels (9:16)",
+                  "value": "reels"
+                },
+                {
+                  "label": "YouTube Shorts (9:16)",
+                  "value": "shorts"
+                },
+                {
+                  "label": "YouTube",
+                  "value": "youtube"
+                }
+              ]
+            }
+          ],
+          "footer": [
+            {
+              "type": "actions",
+              "items": [
+                {
+                  "label": "Cancel",
+                  "role": "cancel"
+                },
+                {
+                  "label": "Export",
+                  "role": "confirm",
+                  "color": "accent"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "intents": [
+    {
+      "name": "play_now",
+      "tool": "playback",
+      "description": "Start playback in the Cut! editor.",
+      "utterances": {
+        "en": [
+          "Play",
+          "Play it",
+          "Roll it",
+          "Action"
+        ]
+      },
+      "fixedArgs": {
+        "action": "play"
+      },
+      "response": {
+        "en": "Rolling."
+      }
+    },
+    {
+      "name": "pause_now",
+      "tool": "playback",
+      "description": "Pause playback in the Cut! editor.",
+      "utterances": {
+        "en": [
+          "Pause",
+          "Stop",
+          "Hold on"
+        ]
+      },
+      "fixedArgs": {
+        "action": "pause"
+      },
+      "response": {
+        "en": "Paused."
+      }
+    },
+    {
+      "name": "restart_now",
+      "tool": "playback",
+      "description": "Play the edit from the beginning.",
+      "utterances": {
+        "en": [
+          "From the top",
+          "Play from the start",
+          "Restart"
+        ]
+      },
+      "fixedArgs": {
+        "action": "restart"
+      },
+      "response": {
+        "en": "From the top."
+      }
+    },
+    {
+      "name": "cut_now",
+      "tool": "cut_here",
+      "description": "Split the video at the current playhead in the Cut! editor.",
+      "utterances": {
+        "en": [
+          "Cut",
+          "Cut here",
+          "Split this",
+          "Cut it here"
+        ]
+      },
+      "response": {
+        "en": "Cut."
+      }
+    },
+    {
+      "name": "zoom_now",
+      "tool": "zoom_here",
+      "description": "Punch-in zoom at the current playhead.",
+      "utterances": {
+        "en": [
+          "Zoom here",
+          "Zoom in",
+          "Punch in"
+        ]
+      },
+      "response": {
+        "en": "Zoomed."
+      }
+    },
+    {
+      "name": "slowmo_now",
+      "tool": "slowmo_here",
+      "description": "Slow motion at the current playhead.",
+      "utterances": {
+        "en": [
+          "Slow-mo this",
+          "Slow this down",
+          "Slow motion here"
+        ]
+      },
+      "response": {
+        "en": "Slow-mo."
+      }
+    },
+    {
+      "name": "mark_now",
+      "tool": "mark_here",
+      "description": "Drop a marker at the current playhead.",
+      "utterances": {
+        "en": [
+          "Mark this",
+          "Mark here",
+          "Bad take"
+        ]
+      },
+      "response": {
+        "en": "Marked."
+      }
+    },
+    {
+      "name": "delete_now",
+      "tool": "delete_here",
+      "description": "Delete the part the user points at or the sentence playing now.",
+      "utterances": {
+        "en": [
+          "Delete this",
+          "Delete this part",
+          "Cut this out"
+        ]
+      },
+      "response": {
+        "en": "Deleted."
+      }
+    },
+    {
+      "name": "caption_now",
+      "tool": "caption_here",
+      "description": "Add a caption with the dictated text at the current playhead.",
+      "utterances": {
+        "en": [
+          "Caption {text} here",
+          "Put {text} on screen"
+        ]
+      },
+      "slots": {
+        "text": {
+          "type": "string",
+          "required": true,
+          "examples": [
+            "bro what",
+            "wait for it"
+          ]
+        }
+      },
+      "response": {
+        "en": "Captioned."
+      }
+    },
+    {
+      "name": "nudge_earlier",
+      "tool": "nudge_last",
+      "description": "Move the last edit a little earlier.",
+      "utterances": {
+        "en": [
+          "Earlier",
+          "A bit earlier",
+          "Too late"
+        ]
+      },
+      "fixedArgs": {
+        "direction": "earlier"
+      },
+      "response": {
+        "en": "Moved earlier."
+      }
+    },
+    {
+      "name": "nudge_later",
+      "tool": "nudge_last",
+      "description": "Move the last edit a little later.",
+      "utterances": {
+        "en": [
+          "Later",
+          "A bit later",
+          "Too early"
+        ]
+      },
+      "fixedArgs": {
+        "direction": "later"
+      },
+      "response": {
+        "en": "Moved later."
+      }
+    },
+    {
+      "name": "undo_now",
+      "tool": "undo",
+      "description": "Undo the last edit.",
+      "utterances": {
+        "en": [
+          "Undo",
+          "Undo that",
+          "Go back"
+        ]
+      },
+      "response": {
+        "en": "Undone."
+      }
+    },
+    {
+      "name": "redo_now",
+      "tool": "redo",
+      "description": "Redo the last undone edit.",
+      "utterances": {
+        "en": [
+          "Redo",
+          "Put it back"
+        ]
+      },
+      "response": {
+        "en": "Redone."
+      }
+    },
+    {
+      "name": "vertical_now",
+      "tool": "reframe",
+      "description": "Reframe the video to vertical 9:16.",
+      "utterances": {
+        "en": [
+          "Make it vertical",
+          "Vertical"
+        ]
+      },
+      "fixedArgs": {
+        "aspect": "9:16"
+      },
+      "response": {
+        "en": "Vertical."
+      }
+    },
+    {
+      "name": "clean_now",
+      "tool": "remove_fillers",
+      "description": "Remove filler words and dead air from the whole video.",
+      "utterances": {
+        "en": [
+          "Remove the dead air",
+          "Remove the dead air and every um",
+          "Tighten it up"
+        ]
+      },
+      "fixedArgs": {
+        "include_silence": true
+      },
+      "response": {
+        "en": "Cleaned up."
+      }
+    },
+    {
+      "name": "hook_now",
+      "tool": "make_hook",
+      "description": "Move the sentence the user is pointing at, or the one playing, to the start.",
+      "utterances": {
+        "en": [
+          "Make this the hook",
+          "Make that the hook"
+        ]
+      },
+      "response": {
+        "en": "New hook."
+      }
+    },
+    {
+      "name": "usual_now",
+      "tool": "apply_style",
+      "description": "Apply the user's saved editing style.",
+      "utterances": {
+        "en": [
+          "Do my usual",
+          "Apply my style"
+        ]
+      },
+      "fixedArgs": {
+        "name": "usual"
+      },
+      "response": {
+        "en": "Applied your style."
+      }
+    },
+    {
+      "name": "status_now",
+      "tool": "status",
+      "description": "Show the current edit status.",
+      "utterances": {
+        "en": [
+          "How long is it now",
+          "Show me the edit"
+        ]
+      },
+      "response": {
+        "en": "Here's your edit."
+      }
+    }
+  ]
+}
