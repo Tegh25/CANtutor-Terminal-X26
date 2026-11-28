@@ -76,38 +76,52 @@ Point your cursor at something, then speak:
 
 ## How VoiceOS is integrated
 
-VoiceOS is a voice app for Mac and Windows. You hold `fn` to speak, and its **Agent Mode** takes actions across apps. Cut! plugs into it as a **custom integration** (an MCP server). Cut! uses VoiceOS for everything it's good at and adds what it can't do natively: understanding video, timelines and playheads.
+VoiceOS is a voice assistant that lives in the **Mac notch** (the integration docs describe Mac only; Windows is unconfirmed). Its **Agent Mode** takes actions across apps. Cut! plugs in as a **custom integration**: a folder with a `voiceos.integration.json` manifest and a standard MCP server. VoiceOS launches the server, lists its tools, routes voice to them, and renders their results as native notch cards. Cut! uses VoiceOS for everything it's good at and adds what it can't do natively: understanding video, timelines and playheads.
+
+Integration surfaces we use (all documented at [docs.voiceos.com/integrations](https://docs.voiceos.com/integrations)):
+
+| Surface | Used for |
+|---|---|
+| Tools (MCP, `local-mcp` stdio) | Every edit command |
+| Fast intents | Instant "Cut", "Zoom here", "Mark this" |
+| Hooks (`transcript`, `turnComplete`) | Lowest-latency commands; style learning |
+| Confirmation cards | Export, bulk rewrites |
+| Glance cards / widgets | Edit stats, preview thumbnail |
+| Background tools + `notify` | Export progress and "done" reminder |
+| `asr.vocabulary` | Better recognition of "zoom here", "dead air", brand names |
+| Preferences / setup fields | Backend URL, injected as env vars |
 
 ### Layer 1: Control (MCP tools)
 Every voice command maps to a tool exposed by the Cut! MCP server. See [MCP tools](#mcp-tools).
 
-### Layer 2: The notch as an editing monitor *(check availability)*
-VoiceOS's newer integration format supports UI in the Mac notch:
-- **Confirmation cards** for destructive edits. "Remove the intro" shows the start and end times so you can adjust them before applying.
-- **Glance blocks** for live stats: `1:52 → 0:38 · 23 ums removed · rendering 64%`.
-- **Widget HTML** for a tiny preview of the current frame.
+### Layer 2: The notch as an editing monitor
+VoiceOS integrations can render UI in the notch:
+- **Confirmation cards** for bulk or irreversible actions. "Remove the intro" shows the start and end times, editable before you approve. Single-moment edits like "cut" skip the card so rapid-fire directing works.
+- **Glance cards** (1-3 blocks: `header`, `keyValue`, `stats`, `progress`, bars) for live stats: `1:52 → 0:38 · 23 ums removed`.
+- **Custom widget HTML** (sandboxed, no network, 60-420 px tall, data capped at 16 KB) for a tiny preview. Frames must be inlined as small data URIs.
 
 ### Layer 3: Pointing (cursor context)
-VoiceOS uses your cursor position as context. Cut! also tracks which transcript word, caption or clip your mouse is over, as a reliable fallback, so "this" always resolves correctly.
+The VoiceOS docs don't say cursor position reaches custom tools. So **don't depend on it**: the Cut! web app tracks which transcript word, caption or clip your mouse is over and sends it to the backend, and "this" resolves from that.
 
 ### Layer 4: The whole creator workflow (Agent Mode + native integrations)
 Cut! doesn't rebuild what VoiceOS already does:
+Agent Mode can chain our tools with VoiceOS's own native integrations *(which ones are installed in our build is unconfirmed; the integration docs don't list them. Demo with whatever is available and keep a fallback)*:
 - **Find footage:** "Find the clip from Saturday." VoiceOS searches your files, then `import_clip` loads it.
 - **Pull assets:** "Use the B-roll Sam sent on WhatsApp," "Use my Notion script for captions."
 - **Share:** "Send it to Priya on iMessage for feedback."
-- **Schedule:** "Remind me to post it at 7 pm," using VoiceOS reminders.
+- **Schedule/notify:** our own `triggerReminder` (with `notify` permission) pings you when a background export finishes, with an "Open file" button.
 
-### Layer 5: Learning your style (dictation history)
-Cut! looks at the editing commands you repeat and offers to save them:
+### Layer 5: Learning your style (hooks + Backboard memory)
+VoiceOS exposes no "dictation history" API. Instead, Cut! declares a `turnComplete` hook (needs the `transcript` permission, scope `agent`) that receives each finished turn's transcript, response and tools used. The backend stores the command text and asks Backboard (memory `Auto`, one `assistant_id` per user) to spot repeats. Cut! then offers to save them:
 > "You always ask for yellow captions, a punch zoom on the punchline, and no dead air. Save that as 'my style'?"
 
-After that, **"Do my usual"** runs the whole edit in one command. Brand names and slang go in VoiceOS's custom dictionary so captions spell them correctly.
+After that, **"Do my usual"** runs the whole edit in one command. Brand names and slang go in the manifest's `asr.vocabulary` (max 50 terms; the host only uses about 10 terms / 1 KiB across all apps, so put the most important first) and the user's VoiceOS dictionary.
 
 ### Layer 6: Edit while you film *(stretch)*
 While recording at your desk, hold `fn` and say "Bad take" or "Keep that." Markers land in real time, so the edit is mostly done when you stop recording.
 
 ### Layer 7: Ship as a VoiceOS app *(stretch)*
-Package Cut! with a VoiceOS manifest so anyone can install it from a link, connect over remote MCP to the hosted backend, and let VoiceOS manage API secrets (for example, for posting to YouTube Shorts).
+The folder is already the unit of distribution: anyone can install it with **Install from folder**. For a hosted backend, switch the runtime to `remote-mcp` (Streamable HTTP). VoiceOS stores secrets declared in `auth`/`preferences` and injects them as env vars (brokered `oauth2` is not shipped yet).
 
 ---
 
@@ -119,7 +133,7 @@ flowchart LR
     V -->|tool call| M[Cut! MCP server]
     M -->|read playhead / write edits| B[Backend API]
     W[Cut! web app: player + transcript + timeline] <-->|realtime sync| B
-    B --> T[Transcription: Whisper API, word timestamps]
+    B --> T[Backboard.io messages API: transcription + GPT for semantic commands]
     B --> R[Render worker: ffmpeg]
     R -->|preview / export| W
     V -->|native integrations| X[Files, WhatsApp, iMessage, Notion, Reminders]
@@ -136,11 +150,43 @@ flowchart LR
 | Web app | Next.js + React, video player, transcript panel, timeline |
 | Realtime sync | Supabase Realtime or Convex (playhead + edit list) |
 | Backend | Python FastAPI (or Next.js API routes) |
-| Transcription | OpenAI Whisper API with word-level timestamps |
+| Transcription | Backboard.io `POST /threads/messages` with `audio_file` + `voice.stt` (`whisper-1`, `response_format: "verbose_json"`, word timestamps). Extract audio with ffmpeg first (upload size limits). **Verify word timestamps come back in `voice_records.stt.provider_output` in the first hour**; fallback is ElevenLabs `scribe_v2` with `timestamps_granularity: "word"`, also via Backboard |
 | Silence detection | ffmpeg `silencedetect` filter |
 | Rendering | ffmpeg: `trim`/`concat` for cuts, `crop`+`scale` for zooms, `setpts`/`atempo` for slow-mo, ASS subtitles for captions |
-| Language understanding | LLM for semantic commands ("make the price part the hook") |
-| VoiceOS integration | MCP server (Python `mcp` SDK) registered as a custom integration |
+| Language understanding | GPT model via the Backboard.io messages API (see below) for semantic commands ("make the price part the hook") |
+| VoiceOS integration | Integration folder: `voiceos.integration.json` manifest + MCP server (`local-mcp`, stdio; Python `mcp` SDK or the TypeScript SDK), installed with **Install from folder** |
+
+### Backboard.io messages API (replaces `OPENAI_API_KEY`)
+
+All LLM and transcription calls go through one endpoint and one key. Base URL `https://app.backboard.io/api`, header `X-API-Key: $BACKBOARD_API_KEY`.
+
+```python
+import os, json, requests
+
+BB = "https://app.backboard.io/api"
+H = {"X-API-Key": os.environ["BACKBOARD_API_KEY"]}
+
+def ask(content: str, system_prompt: str, thread_id: str | None = None) -> dict:
+    body = {
+        "content": content,
+        "system_prompt": system_prompt,   # per request, not persisted
+        "llm_provider": "openai",
+        "model_name": os.environ.get("BACKBOARD_MODEL", "gpt-4o-mini"),
+        "json_output": True,              # ask for a JSON object (edit ops)
+        "memory": "off",
+        "stream": False,
+    }
+    if thread_id:
+        body["thread_id"] = thread_id     # omit to auto-create
+    r = requests.post(f"{BB}/threads/messages", json=body, headers=H, timeout=20)
+    r.raise_for_status()
+    return r.json()                       # has "content", "thread_id", "assistant_id"
+```
+
+- **Semantic commands** (`find`, `make_hook`, "do my usual"): send the transcript plus the user request, get back a JSON edit op, validate it against the edit-list schema, then apply it. Use a small, fast model (for example `gpt-4o-mini`) for latency.
+- **Style learning:** reuse one `assistant_id` per user with `memory: "Auto"` so Backboard remembers repeated preferences across sessions.
+- **Transcription:** `multipart/form-data` with `audio_file`, `voice={"stt":{"provider":"openai","model":"whisper-1", ...}}` and `send_to_llm=false`.
+- Treat model output as untrusted: parse JSON, validate, clamp times to the video duration.
 
 ---
 
@@ -177,6 +223,12 @@ There's about a 1-second gap between when you say "cut" and when the tool runs. 
 
 Result: cuts land cleanly between words, every time.
 
+**Latency budget.** The path is speech recognition → agent routing → MCP call → backend. Two VoiceOS features shorten it:
+- **Fast intents** for the short "here" commands ("Cut", "Zoom here", "Slow-mo this", "Mark this") skip the full agent loop (selection budget 600 ms).
+- A **`transcript` hook** (500 ms budget, fails open) can recognise a "here" command, call the backend directly and return `decision: "handled"`, so the agent never runs. This needs the `transcript` permission and shows a callout at install, so the manifest summary must say Cut! listens for editing commands.
+
+Keep the snapping window and measured-latency offset as the safety net either way.
+
 ---
 
 ## MCP tools
@@ -200,24 +252,113 @@ Result: cuts land cleanly between words, every time.
 | `undo` / `redo` | — | Step through edit-list history |
 | `export` | `platform`: `"tiktok"` \| `"reels"` \| `"shorts"` \| `"youtube"` | Final render |
 
-Example (Python MCP SDK):
+**VoiceOS rules these tools must follow** (from the [integration docs](https://docs.voiceos.com/integrations/tools)):
+
+- **Descriptions are routing rules.** Write "what it does + Use when the user says ...". A vague description makes the tool invisible to the agent.
+- **Return data and a card.** The model narrates from the JSON; the user sees the glance card (1-3 blocks). Never put information only in the card.
+- **Confirmations:** VoiceOS wants a `confirmation` card on tools that *act*, shown before your code runs. Rapid-fire editing can't stop for a card on every "cut". So `cut_here`, `zoom_here`, etc. are **non-destructive and undoable** and declare **no** confirmation. Only `export`, `import_clip` and bulk rewrites (`remove_fillers`, `make_hook`) get one.
+- **Long tools:** anything over ~20 s (`export`) uses `execution.mode: "background"` plus the `background` permission. VoiceOS shows progress in the side notch and a card when done. Sync tools should return well under 30 s (use ~8 s timeouts on backend calls).
+- **Throw on failure** with an actionable message. Never claim success.
+- **Permissions:** declare `network` with the backend domain, and `notify` for "export finished" reminders.
+
+Example server (Python MCP SDK, stdio). The manifest is in [`voiceos.integration.json`](#voiceos-manifest).
 
 ```python
-from mcp.server.fastmcp import FastMCP
+import json, os
 import requests
+from mcp.server.fastmcp import FastMCP
 
 mcp = FastMCP("cut")
-API = "https://your-cut-backend.example.com"
+API = os.environ["CUT_API_URL"]  # injected by VoiceOS from the manifest preference
+
+def glance(*blocks):
+    return {"_voiceos_glance": {"blocks": list(blocks)}}
 
 @mcp.tool()
 def cut_here() -> str:
-    """Cut the video at the moment currently playing in the Cut! editor."""
-    r = requests.post(f"{API}/edits/cut_here").json()
-    return f"Cut at {r['time']:.2f}s. Video is now {r['duration']:.1f}s."
+    """Split the video at the moment currently playing in the Cut! editor.
+    Use when the user says 'cut', 'cut here', or 'split this'."""
+    r = requests.post(f"{API}/edits/cut_here", timeout=8)
+    r.raise_for_status()
+    d = r.json()
+    return json.dumps({
+        "time": d["time"], "duration": d["duration"],
+        **glance(
+            {"type": "header", "title": "Cut!", "trailing": "Cut"},
+            {"type": "keyValue", "pairs": [["At", f"{d['time']:.2f}s"], ["Length", f"{d['duration']:.1f}s"]]},
+        ),
+    })
 
 if __name__ == "__main__":
     mcp.run(transport="stdio")
 ```
+
+### VoiceOS manifest
+
+`voiceos.integration.json` (excerpt):
+
+```json
+{
+  "schemaVersion": 1,
+  "id": "com.cantutor.cut",
+  "version": "0.1.0",
+  "name": "Cut!",
+  "summary": "Edit video by voice: cut, zoom, caption and export while it plays.",
+  "publisher": { "id": "pub_cut", "name": "Cut! team" },
+  "runtime": { "kind": "local-mcp", "command": "python", "args": ["server.py"] },
+  "permissions": [
+    { "kind": "network", "domains": ["your-cut-backend.example.com"] },
+    { "kind": "background" },
+    { "kind": "notify" }
+  ],
+  "preferences": [
+    { "name": "CUT_API_URL", "title": "Cut! backend URL", "type": "text", "required": true }
+  ],
+  "asr": { "vocabulary": ["Cut", "zoom here", "slow-mo", "dead air", "B-roll", "TikTok"] },
+  "tools": [
+    {
+      "name": "cut_here",
+      "title": "Cut here",
+      "description": "Split the video at the moment currently playing in the Cut! editor. Use when the user says 'cut', 'cut here', or 'split this'.",
+      "inputSchema": { "type": "object", "properties": {} }
+    },
+    {
+      "name": "export",
+      "title": "Export video",
+      "description": "Render the final video for a platform. Use when the user says 'export' or 'export for TikTok'.",
+      "inputSchema": {
+        "type": "object",
+        "properties": { "platform": { "type": "string", "enum": ["tiktok", "reels", "shorts", "youtube"] } },
+        "required": ["platform"]
+      },
+      "execution": { "mode": "background", "estimatedDurationMs": 30000 },
+      "confirmation": {
+        "schemaVersion": 1,
+        "root": {
+          "type": "card",
+          "title": "Export video",
+          "children": [{ "type": "textField", "bind": "{{platform}}", "label": "Platform" }],
+          "footer": [{ "type": "actions", "items": [
+            { "label": "Cancel", "role": "cancel" },
+            { "label": "Export", "role": "confirm", "color": "accent" }
+          ] }]
+        }
+      }
+    }
+  ],
+  "intents": [
+    {
+      "name": "cut_now",
+      "tool": "cut_here",
+      "description": "Cut the video at the current playhead.",
+      "utterances": { "en": ["Cut", "Cut here", "Split this"] },
+      "response": { "en": "Cut." }
+    }
+  ]
+}
+```
+
+`intents` give short commands a fast path (a 600 ms selector runs alongside the normal agent). Run `verify` from the SDK's `init` template after every change; it speaks real MCP to the server the way VoiceOS does and catches bad glance blocks.
 
 ---
 
@@ -232,23 +373,25 @@ cd web && npm install && npm run dev
 # 2. Backend + render worker (needs ffmpeg on PATH)
 cd backend && pip install -r requirements.txt && uvicorn main:app --reload
 
-# 3. MCP server
-cd mcp && pip install mcp requests
+# 3. VoiceOS integration (manifest + MCP server)
+cd voiceos-integration && pip install mcp requests
+bunx @voiceos/integration-sdk validate voiceos.integration.json
 ```
 
-**Connect to VoiceOS:** Settings → Integrations → Custom Integrations → **Add**. Name it `Cut!` and set the launch command to:
-
-```
-python3 /path/to/cut/mcp/server.py
-```
+**Connect to VoiceOS:** Settings → Agent Mode → Integrations → **Install from folder**, then pick `voiceos-integration/`. After edits, press **Reload** on the integration (it re-reads the manifest and restarts the server; tools update next turn).
 
 **Environment variables**
 
+Backend `.env`:
+
 ```
-OPENAI_API_KEY=...        # transcription + semantic commands
-SUPABASE_URL=...          # or CONVEX_URL
+BACKBOARD_API_KEY=...         # Backboard.io: transcription + semantic commands
+BACKBOARD_MODEL=gpt-4o-mini   # any GPT model Backboard offers (llm_provider=openai)
+SUPABASE_URL=...              # or CONVEX_URL
 SUPABASE_KEY=...
 ```
+
+The VoiceOS integration only needs `CUT_API_URL`. Declare it as a manifest `preference` and VoiceOS injects it as an env var. Never put keys in the integration folder.
 
 ---
 
@@ -295,10 +438,13 @@ SUPABASE_KEY=...
 
 ## Open questions for the VoiceOS team
 
-- Does this event's VoiceOS version support **confirmation cards, glance blocks, widget HTML and remote MCP**?
-- Is **cursor context** passed into custom tool calls, or only to the agent?
-- Where can an integration read **dictation history** (for style learning)?
-- Can Agent Mode **speak tool results back** aloud?
+Confirmed by the [VoiceOS integration docs](https://docs.voiceos.com/integrations): confirmation cards, glance blocks, custom widgets, `remote-mcp`, hooks, fast intents and `asr.vocabulary` all exist. The Integration SDK is in **developer preview** (`schemaVersion: 1`). Still unconfirmed:
+
+- Does the **Integration SDK / hooks** ship in the VoiceOS build we have at the event? (Check with `bunx @voiceos/integration-sdk init`.)
+- Is **cursor position** passed into custom tool calls, or only to the agent? (Not in the docs. Hooks receive `frontmostApp`, not a cursor.)
+- Is there a **Windows** build with integrations? The docs only describe the **Mac notch**.
+- Does the `transcript` hook include **timing** (when speech started)? If not, we measure latency ourselves.
+- Which **first-party integrations** (Files, iMessage, WhatsApp, Notion, Reminders) are in our build? The integration docs don't list them.
 
 Cut! works without any of these. The web app's own playhead and hover tracking cover the core experience.
 
@@ -306,7 +452,8 @@ Cut! works without any of these. The web app's own playhead and hover tracking c
 
 ## Privacy
 
-- Video is processed by your own backend and never shared without a spoken "send" or "export."
+- Video is processed by your own backend and never shared without a spoken "send" or "export." Only extracted audio (for transcription) and transcript text (for semantic commands) go to Backboard.io.
+- Cut! uses VoiceOS hooks, which read command transcripts. The manifest summary says so, and users can switch hooks off with VoiceOS's Transcript access toggle.
 - Voice commands are used to make edits, not stored as audio.
 - Style learning keeps only command text (e.g. "yellow captions"), never recordings.
 
