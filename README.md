@@ -68,6 +68,30 @@ Then: press play (or say **“Action”**), hold `fn`, and direct.
 | “Undo.” · “Redo.” · “How long is it now?” | History · status card with the current frame |
 | “Export for TikTok.” | Background render → done reminder with **Show in Finder** / **Play it** |
 
+## VoiceOS runs the studio
+
+VoiceOS is the orchestrator: its agent can start the app, find footage, read the video and plan edits.
+
+| You say | Tool | What happens |
+|---|---|---|
+| “Open Cut.” · “Shut Cut down.” | `studio` | Starts the backend and editor on this Mac and opens the browser (a busy port 3000 moves to 3100) |
+| “Show my videos.” | `list_videos` | Numbered picker: Movies, Downloads, Desktop, `samples/`, iCloud Drive and other synced cloud folders |
+| “Open number two.” · “Open the interview clip.” | `open_video` | Loads it; reopening keeps earlier edits |
+| “Edit this link: …” | `open_url` | Downloads a direct, Dropbox or Google Drive link (confirmation card; no YouTube) |
+| “What do I say in this video?” · “Cut the boring parts.” | `get_transcript` → `keep_sentences` | The agent reads numbered sentences, then trims (confirmation card) |
+| “Remove the intro.” | `remove_range` | Start and end times, editable on the card |
+| “Select sentence three.” · “Next sentence.” · “Point at the word free.” | `focus` | Spotlight in the editor; “this” now means it |
+| “Edit this for me.” · “Give me a 30 second short.” | `autopilot` | Dead air out, best line first with a punch-in, captions, 9:16. One undo reverts it all |
+| “Show me the export.” | `show_export` | Reveals or plays the latest render |
+
+**Pointing.** VoiceOS gives integrations no cursor or screen context, so Cut! tracks it: the mouse over the transcript, timeline or captions, and the voice focus. Whichever pointed last wins.
+
+**Connect and check:** `cd voiceos-integration && bun connect.ts` (add `--reveal` to show the folder in Finder). It also prints a config for other MCP clients.
+
+**Settings** (VoiceOS → Configure): backend URL, project folder (only if the integration folder was moved), editor address. `CUT_LIBRARY_DIRS` in `backend/.env` replaces the folders that are searched. Logs for processes started by voice are in `~/.cut-studio/`.
+
+**Safety.** Voice can only open videos found in those folders. Links must be public http(s) addresses. Video names, and the open video's transcript, are shared with VoiceOS's agent.
+
 ## How the hard parts work
 
 **The “here” problem.** A spoken command reaches the backend ~1 s after you meant it. Short commands are caught by the VoiceOS **`transcript` hook**, which runs before the agent and knows `audioDurationMs`; the backend subtracts that (plus a small overhead) from the live playhead and **snaps to the nearest gap between words** (±0.6 s). Commands that go through the agent use a configurable latency (⚙ in the editor, default 1200 ms). “Earlier” / “later” fixes the rest.

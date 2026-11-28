@@ -27,7 +27,7 @@ from starlette.datastructures import Headers
 from starlette.websockets import WebSocketClose
 
 from cut import commands as cmds
-from cut import config, media, style, transcribe
+from cut import config, library, media, orchestrate, style, transcribe  # noqa: F401  (orchestrate adds commands)
 from cut.commands import CommandError, Ctx, live
 from cut.project import Project, store
 from cut.timeline import compute_plan, refine_words, sentences
@@ -141,6 +141,7 @@ def state_payload(project: Project | None) -> dict:
         "can_redo": project.can_redo,
         "exports": project.exports(),
         "styles": sorted(style.list_styles().keys()),
+        "focus": live.focus_target(project.id),
         "config": {**runtime, "transcribers": transcribe.available_providers()},
     }
 
@@ -219,6 +220,13 @@ def _make_proxy(project: Project) -> None:
         push_state(project)
     except Exception as exc:
         log.warning("proxy failed, playing the original: %s", exc)
+
+
+def _process_in_background(project: Project) -> None:
+    threading.Thread(target=_process, args=(project,), daemon=True).start()
+
+
+library.start_processing = _process_in_background
 
 
 def _require_video_name(name: str) -> None:
@@ -330,14 +338,14 @@ def run_command(name: str, body: dict | None = Body(default=None)):
     except CommandError as exc:
         push_event(str(exc), name, ok=False)
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
-    except (ValueError, media.MediaError) as exc:
+    except (ValueError, TypeError, media.MediaError) as exc:
         push_event(str(exc), name, ok=False)
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
     except Exception as exc:  # unexpected: still give the user a sentence
         log.exception("command %s failed", name)
         push_event(f"{name} failed: {exc}", name, ok=False)
         return JSONResponse({"ok": False, "error": f"{name} failed: {exc}"}, status_code=500)
-    push_state(project)
+    push_state()  # the command may have switched projects
     extra = {}
     if out.get("seek") is not None:
         extra["seek"] = out["seek"]
@@ -347,6 +355,10 @@ def run_command(name: str, body: dict | None = Body(default=None)):
         extra["export"] = out["export"]
     if out.get("control"):
         extra["control"] = out["control"]
+    if out.get("library"):
+        extra["library"] = out["library"]
+    if out.get("opened"):
+        extra["opened"] = True
     push_event(out.get("message", name), name, ok=True, source=ctx.source, **extra)
     return {"ok": True, "result": out.get("result", {}), "card": out.get("card", []),
             "message": out.get("message", "")}

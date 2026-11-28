@@ -4,8 +4,27 @@
  * goes through VoiceOS: the transcript hook / fast intents / the agent.
  */
 export function phraseToCommand(input: string): { name: string; args: Record<string, unknown> } | null {
-  const t = input.toLowerCase().replace(/[.!?]/g, "").trim();
+  // Sentence punctuation only, so links and times like 0:12.5 survive.
+  const t = input.toLowerCase().replace(/[.!?]+(?=\s|$)/g, "").trim();
   const rules: Array<[RegExp, (m: RegExpMatchArray) => { name: string; args: Record<string, unknown> }]> = [
+    [/^(show|list) (me )?my videos$/, () => ({ name: "list_videos", args: {} })],
+    [/^(?:show|find) (?:me )?my videos (?:about|from) (.+)$/, (m) => ({ name: "list_videos", args: { query: m[1] } })],
+    [/^open (?:number |video )?(\d+)$/, (m) => ({ name: "open_video", args: { number: Number(m[1]) } })],
+    [/^open (https?:\/\/\S+)$/, () => ({ name: "open_url", args: { url: input.trim().slice(5).trim() } })],
+    [/^open (.+)$/, (m) => ({ name: "open_video", args: { query: m[1] } })],
+    [/^next sentence$/, () => ({ name: "focus", args: { target: "sentence", move: "next" } })],
+    [/^previous sentence$/, () => ({ name: "focus", args: { target: "sentence", move: "previous" } })],
+    [/^(select|focus) this$/, () => ({ name: "focus", args: { target: "sentence", move: "here" } })],
+    [/^(clear focus|deselect)$/, () => ({ name: "focus", args: { move: "clear" } })],
+    [/^(?:select|focus)(?: on)? sentence (\d+)$/, (m) => ({ name: "focus", args: { target: "sentence", number: Number(m[1]) } })],
+    [/^(?:select|focus)(?: on)? clip (\d+)$/, (m) => ({ name: "focus", args: { target: "clip", number: Number(m[1]) } })],
+    [/^(?:select|focus)(?: on)? the word (.+)$/, (m) => ({ name: "focus", args: { target: "word", query: m[1] } })],
+    [/^(?:select|focus on) (?:the part about )?(.+)$/, (m) => ({ name: "focus", args: { target: "sentence", query: m[1] } })],
+    [/^remove from (\S+) to (\S+)$/, (m) => ({ name: "remove_range", args: { start: m[1], end: m[2] } })],
+    [/^keep sentences ([\d ,]+)$/, (m) => ({ name: "keep_sentences", args: { numbers: m[1].match(/\d+/g)!.map(Number) } })],
+    [/^(edit (it|this) for me|make (it|this) viral)$/, () => ({ name: "autopilot", args: {} })],
+    [/^(?:make )?a (\d+) second short$/, (m) => ({ name: "autopilot", args: { seconds: Number(m[1]) } })],
+    [/^show (me )?the export$/, () => ({ name: "show_export", args: {} })],
     [/^(play|action|roll it)$/, () => ({ name: "playback", args: { action: "play" } })],
     [/^(pause|stop)$/, () => ({ name: "playback", args: { action: "pause" } })],
     [/^(from the top|restart)$/, () => ({ name: "playback", args: { action: "restart" } })],

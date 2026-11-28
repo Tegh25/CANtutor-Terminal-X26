@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import copy
 import json
+import shutil
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Callable
 
@@ -58,7 +60,7 @@ class Project:
         if data is not None:
             src.write_bytes(data)
         elif src_path is not None:
-            src.write_bytes(src_path.read_bytes())
+            shutil.copyfile(src_path, src)
         meta = {"id": pid, "filename": filename, "source": src.name, "created": time.time(),
                 "status": "uploaded", "proxy": None, "error": None}
         _write(d / "meta.json", meta)
@@ -133,6 +135,32 @@ class Project:
             self.editlist = draft
             self._save_editlist()
             return result
+
+    @contextmanager
+    def batch(self, label: str):
+        """Collapse every mutate() inside the block into a single undo step."""
+        with self.lock:
+            base = self.stack[self.pointer]
+            try:
+                yield
+            except BaseException:
+                self._collapse(base, None)
+                raise
+            self._collapse(base, label)
+
+    def _collapse(self, base: dict, label: str | None) -> None:
+        """Replace the steps after base with the latest one (label), or drop them (None)."""
+        start = next((i for i, state in enumerate(self.stack) if state is base), 0)
+        if self.pointer <= start:
+            return
+        final = self.stack[self.pointer]
+        self.stack, self.labels = self.stack[: start + 1], self.labels[: start + 1]
+        if label is not None:
+            self.stack.append(final)
+            self.labels.append(label)
+        self.pointer = len(self.stack) - 1
+        self.editlist = copy.deepcopy(self.stack[self.pointer])
+        self._save_editlist()
 
     def undo(self) -> str | None:
         with self.lock:

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { API_URL, fmt, mediaUrl, runCommand, setLatency, uploadClip } from "../lib/api";
 import { phraseToCommand } from "../lib/phrases";
-import type { CutEvent } from "../lib/types";
+import type { CutEvent, HoverTarget, LibraryItem, Sentence, Word } from "../lib/types";
 import { useCut } from "../lib/useCut";
 import Player, { type PlayerHandle } from "./Player";
 import Timeline from "./Timeline";
@@ -29,6 +29,12 @@ const FLASH: Record<string, string> = {
   save_style: "★ STYLE SAVED",
   export: "🎬 EXPORTED",
   find: "📍 FOUND",
+  focus: "🎯 FOCUS",
+  open_video: "📂 OPENED",
+  open_url: "☁️ DOWNLOADED",
+  remove_range: "🗑 REMOVED",
+  keep_sentences: "✂ TRIMMED",
+  autopilot: "✨ AUTOPILOT",
 };
 
 const CHEATSHEET: Array<[string, string]> = [
@@ -46,6 +52,9 @@ const CHEATSHEET: Array<[string, string]> = [
   ["Make it vertical", "9:16"],
   ["Save my style / Do my usual", "style memory"],
   ["Export for TikTok", "renders the MP4"],
+  ["Show my videos / Open number two", "load any footage"],
+  ["Select sentence three / Next sentence", "point by voice, then say “delete this”"],
+  ["Edit it for me", "a whole short-form pass; one undo"],
 ];
 
 export default function Editor() {
@@ -56,6 +65,7 @@ export default function Editor() {
   const [dev, setDev] = useState(false);
   const [devText, setDevText] = useState("");
   const [showSettings, setShowSettings] = useState(false);
+  const [library, setLibrary] = useState<LibraryItem[] | null>(null);
 
   useEffect(() => setDev(new URLSearchParams(window.location.search).has("dev")), []);
 
@@ -64,7 +74,9 @@ export default function Editor() {
   useEffect(
     () =>
       onEvent((ev: CutEvent) => {
-        if (ev.kind === "playback") return;
+        if (ev.library) setLibrary(ev.library);
+        if (ev.opened) setLibrary(null);
+        if (ev.kind === "playback" || ev.kind === "list_videos" || ev.kind === "get_transcript") return;
         const text = ev.ok ? FLASH[ev.kind] : "✕ " + ev.message;
         if (text) setFlash({ text, key: Date.now(), ok: ev.ok });
       }),
@@ -86,7 +98,15 @@ export default function Editor() {
   }
 
   const { project, plan, editlist } = state;
-  if (!project) return <UploadScreen />;
+  const picker = library && <Library items={library} onClose={() => setLibrary(null)} />;
+  if (!project) {
+    return (
+      <>
+        <UploadScreen />
+        {picker}
+      </>
+    );
+  }
 
   const ready = !!(plan && editlist);
   const busy = project.status !== "ready" && project.status !== "error";
@@ -128,6 +148,7 @@ export default function Editor() {
                   ref={player}
                   project={project}
                   plan={plan!}
+                  focus={state.focus}
                   onTick={onTick}
                   sendPlayhead={sendPlayhead}
                   sendHover={sendHover}
@@ -142,6 +163,7 @@ export default function Editor() {
                 plan={plan!}
                 editlist={editlist!}
                 out={time.out}
+                focus={state.focus}
                 onSeekOut={(o) => player.current?.seekOut(o)}
                 sendHover={sendHover}
               />
@@ -154,6 +176,9 @@ export default function Editor() {
                 <p className="dim">Reading your clip…</p>
               )}
             </div>
+          )}
+          {state.focus && (
+            <FocusBar focus={state.focus} words={state.words ?? []} sentences={state.sentences ?? []} />
           )}
           {dev && (
             <form
@@ -183,6 +208,7 @@ export default function Editor() {
               sentences={state.sentences ?? []}
               plan={plan!}
               punchlines={editlist!.captionStyle?.punchlines ?? []}
+              focus={state.focus}
               src={time.src}
               status={state.transcript?.status}
               provider={state.transcript?.provider}
@@ -226,6 +252,53 @@ export default function Editor() {
           </details>
         </aside>
       </main>
+      {picker}
+    </div>
+  );
+}
+
+function FocusBar({ focus, words, sentences }: { focus: NonNullable<HoverTarget>; words: Word[]; sentences: Sentence[] }) {
+  const what =
+    focus.kind === "sentence"
+      ? `sentence ${focus.index + 1} · ${sentences[focus.index]?.text ?? ""}`
+      : focus.kind === "word"
+        ? `the word “${words[focus.index]?.text ?? ""}”`
+        : focus.kind === "clip"
+          ? `clip ${focus.index + 1}`
+          : "a caption";
+  return (
+    <div className="focus-bar">
+      <span>🎯</span>
+      <span className="what">Focused on {what}</span>
+      <span className="dim small">say “delete this” · “make this the hook” · “clear focus”</span>
+    </div>
+  );
+}
+
+function Library({ items, onClose }: { items: LibraryItem[]; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  return (
+    <div className="library-backdrop" onClick={onClose}>
+      <div className="library" onClick={(e) => e.stopPropagation()}>
+        <div className="library-head">
+          <b>Your videos</b>
+          <span className="dim small">say “open number two”</span>
+          <span className="spacer" />
+          <button className="ghost" onClick={onClose}>Close</button>
+        </div>
+        {items.map((v) => (
+          <button key={v.number} className="library-row" onClick={() => runCommand("open_video", { number: v.number })}>
+            <span className="num">{v.number}</span>
+            <span className="name">{v.name}</span>
+            <span className="dim small">{v.where} · {v.size_mb} MB · {v.modified}</span>
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
@@ -286,6 +359,7 @@ function UploadScreen() {
         )}
       </label>
       {err && <p className="error-text">{err}</p>}
+      <p className="dim">Or hold <kbd>fn</kbd> and say “Show my videos.”</p>
       <p className="dim small">Then press play, hold <kbd>fn</kbd>, and say “Cut.” “Zoom here.” “Remove the dead air.”</p>
     </div>
   );

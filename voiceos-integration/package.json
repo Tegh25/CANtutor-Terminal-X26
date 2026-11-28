@@ -6,6 +6,7 @@
   "description": "Cut! VoiceOS integration: MCP server (local-mcp, stdio) that turns voice into video edits.",
   "scripts": {
     "start": "bun server.ts",
+    "connect": "bun connect.ts",
     "verify": "bun verify.ts",
     "validate": "bun validate.ts voiceos.integration.json",
     "typecheck": "tsc --noEmit"

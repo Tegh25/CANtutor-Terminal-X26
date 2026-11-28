@@ -21,6 +21,13 @@ describe("transcript fast path", () => {
     ["Cut the cheese and send it to Sam", null],
     ["What's the weather?", null],
     ["Remove the dead air", null], // bulk edits go through the agent (confirmation card)
+    ["Next sentence.", "focus", { move: "next" }],
+    ["Select this", "focus", { move: "here" }],
+    ["Select sentence three", "focus", { number: 3 }],
+    ["Focus on sentence 12", "focus", { number: 12 }],
+    ["Clear focus", "focus", { move: "clear" }],
+    ["Select all the files", null],
+    ["Open Cut", null], // starting the studio can outlast the hook budget
   ];
   for (const [input, tool, args] of cases) {
     test(input, () => {

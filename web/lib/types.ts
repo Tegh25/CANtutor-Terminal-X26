@@ -94,6 +94,8 @@ export interface CutState {
   can_redo?: boolean;
   exports?: ExportFile[];
   styles: string[];
+  /** What voice is pointing at; "this" resolves to it. */
+  focus?: HoverTarget;
   config: { latency_ms: number; transcribers: string[] };
 }
 
@@ -107,11 +109,24 @@ export interface CutEvent {
   seek?: number;
   seek_out?: number;
   export?: { url: string; name: string; label: string };
+  /** Numbered videos to pick from, after "show my videos". */
+  library?: LibraryItem[];
+  /** A different video was just loaded. */
+  opened?: boolean;
   control?: { action: "play" | "pause" | "restart" | "back" | "forward"; seconds: number };
+}
+
+export interface LibraryItem {
+  number: number;
+  name: string;
+  where: string;
+  size_mb: number;
+  modified: string;
 }
 
 export type HoverTarget =
   | { kind: "word"; index: number }
+  | { kind: "sentence"; index: number }
   | { kind: "caption"; id: string }
   | { kind: "clip"; index: number }
   | null;

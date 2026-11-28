@@ -11,6 +11,7 @@ interface Props {
   sentences: Sentence[];
   plan: Plan;
   punchlines: number[];
+  focus?: HoverTarget;
   src: number;
   status?: string;
   provider?: string | null;
@@ -20,7 +21,7 @@ interface Props {
 }
 
 /** Word-accurate transcript. Point at a word and say "delete this" or "make this the hook". */
-export default function Transcript({ words, sentences, plan, punchlines, src, status, provider, error, onSeekSrc, sendHover }: Props) {
+export default function Transcript({ words, sentences, plan, punchlines, focus, src, status, provider, error, onSeekSrc, sendHover }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const removed = useMemo(() => {
     const r = plan.removed;
@@ -34,6 +35,11 @@ export default function Transcript({ words, sentences, plan, punchlines, src, st
     const el = box.current.querySelector<HTMLElement>(`[data-w="${current}"]`);
     el?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, [current]);
+
+  useEffect(() => {
+    const spot = focus && box.current?.querySelector<HTMLElement>(".focused");
+    spot?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [focus?.kind, focus && "index" in focus ? focus.index : null]);
 
   if (!words.length) {
     return (
@@ -57,7 +63,8 @@ export default function Transcript({ words, sentences, plan, punchlines, src, st
     <div className="transcript" ref={box} onMouseLeave={() => sendHover(null)}>
       <div className="transcript-head dim">Transcript · {provider ?? "?"} · point at words and speak</div>
       {sentences.map((s) => (
-        <p key={s.index}>
+        <p key={s.index} className={focus?.kind === "sentence" && focus.index === s.index ? "focused" : ""}>
+          <span className="num" title={`Say “select sentence ${s.index + 1}”`}>{s.index + 1}</span>
           {words.slice(s.i0, s.i1 + 1).map((w, k) => {
             const i = s.i0 + k;
             const cls = [
@@ -66,6 +73,7 @@ export default function Transcript({ words, sentences, plan, punchlines, src, st
               FILLERS.has(norm(w.text)) ? "filler" : "",
               i === current ? "current" : "",
               punch.has(i) ? "punch" : "",
+              focus?.kind === "word" && focus.index === i ? "focused" : "",
             ].join(" ");
             return (
               <span

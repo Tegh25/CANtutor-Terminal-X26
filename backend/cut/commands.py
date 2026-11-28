@@ -30,15 +30,34 @@ class CommandError(ValueError):
 @dataclass
 class Live:
     playhead: dict | None = None   # {src, out, playing, received (monotonic)}
-    hover: dict | None = None      # {target: {...}, received}
+    hover: dict | None = None      # mouse: {target: {...}, received}
+    focus: dict | None = None      # voice: {target: {...}, project, received}
     clients: int = 0
 
-    def hover_target(self, max_age: float = 30.0) -> dict | None:
-        if not self.hover or not self.hover.get("target"):
+    HOVER_TTL = 30.0
+    FOCUS_TTL = 300.0
+
+    def set_focus(self, project_id: str, target: dict) -> None:
+        self.focus = {"target": target, "project": project_id, "received": time.monotonic()}
+
+    def focus_target(self, project_id: str) -> dict | None:
+        f = self.focus
+        if not f or f["project"] != project_id or time.monotonic() - f["received"] > self.FOCUS_TTL:
             return None
-        if time.monotonic() - self.hover["received"] > max_age:
-            return None
-        return self.hover["target"]
+        return f["target"]
+
+    def pointer_target(self, project_id: str) -> dict | None:
+        """What "this" means: whichever of the mouse and the voice focus pointed last.
+
+        Moving the mouse off the transcript doesn't clear a voice focus.
+        """
+        hover = self.hover
+        if hover and (not hover.get("target") or time.monotonic() - hover["received"] > self.HOVER_TTL):
+            hover = None
+        spoken = self.focus_target(project_id)
+        if spoken and (not hover or self.focus["received"] >= hover["received"]):
+            return spoken
+        return hover["target"] if hover else None
 
 
 live = Live()
@@ -72,8 +91,10 @@ def _eid() -> str:
 
 
 def _require(project):
+    if project is not None and not project.editlist and project.meta.get("status") != "error":
+        raise CommandError("Still loading that video. Give it a few seconds.")
     if project is None or not project.editlist:
-        raise CommandError("No clip loaded. Upload a clip in the Cut! web app first.")
+        raise CommandError("No clip loaded. Say “show my videos”, or drop one into the Cut! web app.")
     return project
 
 
@@ -149,7 +170,7 @@ def _summary(project) -> dict:
 
 def _resolve_target_sentence(project, t: float | None) -> dict | None:
     words = project.words
-    tgt = live.hover_target()
+    tgt = live.pointer_target(project.id)
     sents = sentences(words)
     if tgt and words:
         if tgt.get("kind") == "word" and isinstance(tgt.get("index"), int):
@@ -185,8 +206,9 @@ def cut_here(project, args, ctx):
 
 def delete_here(project, args, ctx):
     project = _require(project)
-    scope = args.get("scope") or "sentence"
-    tgt = live.hover_target()
+    tgt = live.pointer_target(project.id)
+    spoken_word = tgt is not None and tgt.get("kind") == "word" and tgt == live.focus_target(project.id)
+    scope = args.get("scope") or ("word" if spoken_word else "sentence")
     t = None
     try:
         t, _ = here_time(project, ctx, snap=False)
@@ -219,8 +241,11 @@ def delete_here(project, args, ctx):
     if start is None:
         raise CommandError("I couldn't tell which part to delete. Say 'cut' at the start and end of it first.")
     start, end = max(0.0, start), min(project.editlist["duration"], end)
+    if end - start > project.editlist["duration"] - 0.2:
+        raise CommandError("That would delete the whole video. Cut it into pieces first, or point at a sentence.")
     project.mutate(f"Delete {label}", lambda d: d["edits"].append(
         {"id": _eid(), "type": "cut", "start": round(start, 3), "end": round(end, 3), "reason": "deleted"}))
+    live.focus = None  # it's gone; a second "delete this" shouldn't hit it again
     return {
         "result": {"deleted": {"start": start, "end": end, "what": label}, **_summary(project)},
         "card": [header("Deleted"), kv(("Removed", label[:64] or "part"), ("Length", f"{end - start:.1f}s")),
@@ -268,9 +293,13 @@ def speed_clip(project, args, ctx):
     rate = float(args.get("rate") or 1.5)
     if not 0.25 <= rate <= 4:
         raise CommandError("Speed must be between 0.25× and 4×.")
-    tgt = live.hover_target()
+    tgt = live.pointer_target(project.id)
     lo = hi = None
-    if tgt and tgt.get("kind") == "clip" and isinstance(tgt.get("index"), int):
+    if tgt and tgt.get("kind") == "sentence" and tgt == live.focus_target(project.id):
+        sents = sentences(project.words)
+        if tgt["index"] < len(sents):
+            lo, hi = sents[tgt["index"]]["start"], sents[tgt["index"]]["end"]
+    if lo is None and tgt and tgt.get("kind") == "clip" and isinstance(tgt.get("index"), int):
         piece = next((p for p in _plan(project)["pieces"] if p["clip"] == tgt["index"]), None)
         if piece:
             lo, hi = _clip_range(project, piece["src_start"] + 0.001)
@@ -312,7 +341,7 @@ def caption_here(project, args, ctx):
 def edit_caption(project, args, ctx):
     project = _require(project)
     edits = [e for e in project.editlist["edits"] if e["type"] == "caption"]
-    tgt = live.hover_target()
+    tgt = live.pointer_target(project.id)
     target_id = tgt.get("id") if tgt and tgt.get("kind") == "caption" else None
     if target_id and target_id.startswith("auto-"):
         # Pointing at an auto caption: change the global caption style instead.
@@ -468,7 +497,7 @@ def make_hook(project, args, ctx):
         except CommandError:
             pass
         s = _resolve_target_sentence(project, t)
-        method = "pointer" if live.hover_target() else "playhead"
+        method = "pointer" if live.pointer_target(project.id) else "playhead"
     if s is None:
         raise CommandError("Point at a sentence in the transcript, or tell me what the hook is about.")
     start, end = round(max(0, s["start"] - 0.05), 3), round(min(project.editlist["duration"], s["end"] + 0.1), 3)
@@ -477,6 +506,7 @@ def make_hook(project, args, ctx):
         d["edits"] = [e for e in d["edits"] if e["type"] != "move"]
         d["edits"].append({"id": _eid(), "type": "move", "start": start, "end": end, "to": 0, "reason": "hook"})
     project.mutate("Make hook", apply)
+    live.focus = None
     return {
         "result": {"hook": s["text"], "start": start, "end": end, "method": method},
         "card": [header("Hook", icon="sparkle"), kv(("Opens with", s["text"][:64]), ("Length", f"{end - start:.1f}s"))],
