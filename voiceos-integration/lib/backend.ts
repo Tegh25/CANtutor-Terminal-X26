@@ -13,7 +13,7 @@ export interface CommandResponse {
 }
 
 export class BackendError extends Error {
-  constructor(message: string, readonly actionable: boolean) {
+  constructor(message: string, readonly actionable: boolean, readonly unreachable = false) {
     super(message);
   }
 }
@@ -38,8 +38,9 @@ export async function runCommand(
     throw new BackendError(
       timedOut
         ? `The Cut! backend at ${API_URL} took too long to answer.`
-        : `Can't reach the Cut! backend at ${API_URL}. Start it with scripts/dev.sh, or fix the backend URL in Configure.`,
+        : `Can't reach the Cut! backend at ${API_URL}. Say “open Cut”, or fix the backend URL in Configure.`,
       false,
+      !timedOut,
     );
   }
   let data: CommandResponse;

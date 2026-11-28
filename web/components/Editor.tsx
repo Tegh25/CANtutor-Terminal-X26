@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { API_URL, fmt, loadSample, mediaUrl, runCommand, setLatency, uploadClip } from "../lib/api";
 import { confetti, confettiFrom, fireworks } from "../lib/confetti";
 import { phraseToCommand } from "../lib/phrases";
-import type { CutEvent } from "../lib/types";
+import type { CutEvent, HoverTarget, LibraryItem, Sentence, Word } from "../lib/types";
 import { useCut } from "../lib/useCut";
 import Logo from "./brand/Logo";
 import Mascot, { type Mood } from "./brand/Mascot";
@@ -33,6 +33,12 @@ const FLASH: Record<string, [string, Mood]> = {
   save_style: ["STYLE SAVED ★", "cheer"],
   export: ["THAT'S A WRAP 🎬", "cheer"],
   find: ["FOUND IT 📍", "talk"],
+  focus: ["FOCUS 🎯", "talk"],
+  open_video: ["OPENED 📂", "talk"],
+  open_url: ["DOWNLOADED ☁️", "cheer"],
+  remove_range: ["GONE 🗑️", "snap"],
+  keep_sentences: ["TRIMMED ✂️", "cheer"],
+  autopilot: ["AUTOPILOT ✨", "cheer"],
 };
 
 const CHEATSHEET: Array<[string, string]> = [
@@ -50,6 +56,9 @@ const CHEATSHEET: Array<[string, string]> = [
   ["Make it vertical.", "9:16"],
   ["Save my style. · Do my usual.", "style memory"],
   ["Export for TikTok.", "renders the MP4"],
+  ["Show my videos. · Open number two.", "load any footage"],
+  ["Select sentence three. · Next sentence.", "point by voice, then say “delete this”"],
+  ["Edit this for me.", "a whole short-form pass; one undo"],
 ];
 
 const SUGGEST = ["Action", "Cut", "Zoom here", "Remove the dead air", "TikTok captions yellow on punchlines", "Make it vertical", "Export for TikTok"];
@@ -62,6 +71,7 @@ export default function Editor() {
   const [flash, setFlash] = useState<{ text: string; mood: Mood; key: number; ok: boolean } | null>(null);
   const [cmd, setCmd] = useState("");
   const [showSettings, setShowSettings] = useState(false);
+  const [library, setLibrary] = useState<LibraryItem[] | null>(null);
   const [coachOpen, setCoachOpen] = useState(true);
   const [progress, setProgress] = useState({ played: false, edited: false, exported: false });
   const firstCut = useRef(true);
@@ -78,6 +88,8 @@ export default function Editor() {
   useEffect(
     () =>
       onEvent((ev: CutEvent) => {
+        if (ev.library) setLibrary(ev.library);
+        if (ev.opened) setLibrary(null);
         if (ev.kind === "playback") return;
         if (!ev.ok) {
           setFlash({ text: ev.message, mood: "think", key: Date.now(), ok: false });
@@ -85,14 +97,14 @@ export default function Editor() {
         }
         const f = FLASH[ev.kind];
         if (f) setFlash({ text: f[0], mood: f[1], key: Date.now(), ok: true });
-        if (f && ev.kind !== "find" && ev.kind !== "undo" && ev.kind !== "redo") {
+        if (f && !["find", "undo", "redo", "focus", "open_video", "open_url"].includes(ev.kind)) {
           setProgress((p) => (p.edited ? p : { ...p, edited: true }));
         }
         if (ev.kind === "cut_here" && firstCut.current) {
           firstCut.current = false;
           confetti({ y: window.innerHeight * 0.55, count: 90 });
         }
-        if (ev.kind === "remove_fillers" || ev.kind === "make_hook" || ev.kind === "apply_style") confetti({ count: 60 });
+        if (["remove_fillers", "make_hook", "apply_style", "autopilot"].includes(ev.kind)) confetti({ count: 60 });
         if (ev.kind === "export") {
           setProgress((p) => ({ ...p, exported: true }));
           fireworks(5);
@@ -147,7 +159,15 @@ export default function Editor() {
   }
 
   const { project, plan, editlist } = state;
-  if (!project) return <UploadScreen />;
+  const picker = library && <Library items={library} onClose={() => setLibrary(null)} />;
+  if (!project) {
+    return (
+      <>
+        <UploadScreen />
+        {picker}
+      </>
+    );
+  }
 
   const ready = !!(plan && editlist);
   const busy = project.status !== "ready" && project.status !== "error";
@@ -198,6 +218,7 @@ export default function Editor() {
                   ref={player}
                   project={project}
                   plan={plan!}
+                  focus={state.focus}
                   onTick={onTick}
                   sendPlayhead={sendPlayhead}
                   sendHover={sendHover}
@@ -215,6 +236,7 @@ export default function Editor() {
                 plan={plan!}
                 editlist={editlist!}
                 out={time.out}
+                focus={state.focus}
                 onSeekOut={(o) => player.current?.seekOut(o)}
                 sendHover={sendHover}
               />
@@ -233,6 +255,9 @@ export default function Editor() {
                 </>
               )}
             </div>
+          )}
+          {state.focus && (
+            <FocusBar focus={state.focus} words={state.words ?? []} sentences={state.sentences ?? []} />
           )}
           <form
             className="cmdbar"
@@ -293,6 +318,7 @@ export default function Editor() {
               sentences={state.sentences ?? []}
               plan={plan!}
               punchlines={editlist!.captionStyle?.punchlines ?? []}
+              focus={state.focus}
               src={time.src}
               status={state.transcript?.status}
               provider={state.transcript?.provider}
@@ -348,6 +374,53 @@ export default function Editor() {
           </details>
         </aside>
       </main>
+      {picker}
+    </div>
+  );
+}
+
+function FocusBar({ focus, words, sentences }: { focus: NonNullable<HoverTarget>; words: Word[]; sentences: Sentence[] }) {
+  const what =
+    focus.kind === "sentence"
+      ? `sentence ${focus.index + 1} · ${sentences[focus.index]?.text ?? ""}`
+      : focus.kind === "word"
+        ? `the word “${words[focus.index]?.text ?? ""}”`
+        : focus.kind === "clip"
+          ? `clip ${focus.index + 1}`
+          : "a caption";
+  return (
+    <div className="focus-bar">
+      <span>🎯</span>
+      <span className="what">Focused on {what}</span>
+      <span className="dim small">say “delete this” · “make this the hook” · “clear focus”</span>
+    </div>
+  );
+}
+
+function Library({ items, onClose }: { items: LibraryItem[]; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  return (
+    <div className="library-backdrop" onClick={onClose}>
+      <div className="library" onClick={(e) => e.stopPropagation()}>
+        <div className="library-head">
+          <b>Your videos</b>
+          <span className="dim small">say “open number two”</span>
+          <span className="spacer" />
+          <button className="ghost" onClick={onClose}>Close</button>
+        </div>
+        {items.map((v) => (
+          <button key={v.number} className="library-row" onClick={() => runCommand("open_video", { number: v.number })}>
+            <span className="num">{v.number}</span>
+            <span className="name">{v.name}</span>
+            <span className="dim small">{v.where} · {v.size_mb} MB · {v.modified}</span>
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
@@ -423,6 +496,7 @@ function UploadScreen() {
         <Link href="/" className="btn btn-ghost">How does this work?</Link>
       </div>
       {err && <p className="error-text">{err}</p>}
+      <p className="dim small">Or hold your VoiceOS key and say “Show my videos.”</p>
       <div className="how-mini">
         <span><b>1</b>Drop a clip</span>
         <span><b>2</b>Say “Action”</span>

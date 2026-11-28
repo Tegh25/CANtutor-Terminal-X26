@@ -189,3 +189,28 @@
   .right { border-left: none; border-top: 3px solid #000; }
   .stage-wrap { min-height: 52vh; }
 }
+
+/* ---------------------------------------------------------------- voice focus */
+.transcript .num { display: inline-block; min-width: 18px; margin-right: 8px; font: 700 11px var(--font-mono); color: var(--muted-dark);
+  text-align: right; vertical-align: 2px; }
+.transcript p.focused { background: rgba(255, 212, 0, .14); box-shadow: -4px 0 0 var(--sun); border-radius: 8px; }
+.transcript p.focused .num { color: var(--sun); }
+.w.focused { outline: 2px solid var(--sun); }
+.piece.focused { outline: 3px solid var(--sun); outline-offset: -1px; z-index: 1; }
+.caption.focused { outline: 3px dashed var(--sun); outline-offset: 4px; }
+.focus-bar { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px 14px; background: var(--ink-3);
+  border: 3px solid var(--sun); border-radius: 16px; font-weight: 700; }
+.focus-bar .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------------------------------------------------------------- video picker */
+.library-backdrop { position: fixed; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center; padding: 24px;
+  background: rgba(0, 0, 0, .65); }
+.library { width: min(640px, 100%); max-height: 100%; overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 18px;
+  text-align: left; color: var(--paper); background: var(--ink-2); border: 3px solid #000; border-radius: 22px; box-shadow: 8px 8px 0 #000; }
+.library-head { display: flex; align-items: center; gap: 10px; }
+.library-head b { font: 900 20px var(--font-display); }
+.library-row { display: flex; flex-shrink: 0; align-items: center; gap: 12px; text-align: left; padding: 10px 14px; background: var(--ink-3);
+  border: 2px solid #000; border-radius: 14px; transition: transform .2s var(--ease-spring); }
+.library-row:hover { transform: translateX(4px); background: var(--ink-4); }
+.library-row .num { min-width: 26px; font: 900 22px var(--font-display); color: var(--sun); }
+.library-row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }

@@ -13,6 +13,7 @@ export interface PlayerHandle {
 interface Props {
   project: ProjectInfo;
   plan: Plan;
+  focus?: HoverTarget;
   onTick: (t: { src: number; out: number; playing: boolean }) => void;
   sendPlayhead: (src: number, out: number, playing: boolean) => void;
   sendHover: (t: HoverTarget) => void;
@@ -36,7 +37,7 @@ const pieceAtOut = (pieces: Piece[], o: number) =>
  * Nothing is rendered by ffmpeg until export, so edits appear instantly.
  */
 const Player = forwardRef<PlayerHandle, Props>(function Player(
-  { project, plan, onTick, sendPlayhead, sendHover, onEvent },
+  { project, plan, focus, onTick, sendPlayhead, sendHover, onEvent },
   ref,
 ) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -225,7 +226,7 @@ const Player = forwardRef<PlayerHandle, Props>(function Player(
           {active.map((c) => (
             <div
               key={c.id}
-              className={`caption ${c.kind}`}
+              className={`caption ${c.kind} ${focus?.kind === "caption" && focus.id === c.id ? "focused" : ""}`}
               style={{ fontSize: `calc(${vertical ? 5 : 7.5}cqh * ${c.size})` }}
               onMouseEnter={() => sendHover({ kind: "caption", id: c.id })}
               onMouseLeave={() => sendHover(null)}

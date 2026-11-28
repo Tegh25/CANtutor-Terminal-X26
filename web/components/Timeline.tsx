@@ -7,6 +7,7 @@ interface Props {
   plan: Plan;
   editlist: EditList;
   out: number;
+  focus?: HoverTarget;
   onSeekOut: (o: number) => void;
   sendHover: (t: HoverTarget) => void;
 }
@@ -21,7 +22,7 @@ function srcToOut(plan: Plan, t: number): number | null {
 }
 
 /** Output-order timeline: one block per piece, colored by clip (the spans between your cuts). */
-export default function Timeline({ plan, editlist, out, onSeekOut, sendHover }: Props) {
+export default function Timeline({ plan, editlist, out, focus, onSeekOut, sendHover }: Props) {
   const total = Math.max(plan.out_duration, 0.001);
   const pct = (t: number) => `${(t / total) * 100}%`;
   const removedSeconds = editlist.duration - plan.pieces.reduce((a, p) => a + (p.src_end - p.src_start), 0);
@@ -50,7 +51,7 @@ export default function Timeline({ plan, editlist, out, onSeekOut, sendHover }: 
           return (
             <div
               key={`${p.index}-${p.src_start}`}
-              className={`piece ${p.rate < 1 ? "slow" : p.rate > 1 ? "fast" : ""} ${isHook ? "hook" : ""}`}
+              className={`piece ${p.rate < 1 ? "slow" : p.rate > 1 ? "fast" : ""} ${isHook ? "hook" : ""} ${focus?.kind === "clip" && focus.index === p.clip ? "focused" : ""}`}
               style={{
                 left: pct(p.out_start),
                 width: pct(p.out_end - p.out_start),

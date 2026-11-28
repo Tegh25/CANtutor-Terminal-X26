@@ -4,7 +4,8 @@
  * The manifest is the single source of truth for tools: tools/list serves
  * each tool's name, description and JSON Schema straight from
  * voiceos.integration.json, and every call is forwarded to the Cut! backend
- * (POST /api/cmd/<tool>), which owns the edit list. Results carry data for
+ * (POST /api/cmd/<tool>), which owns the edit list. The exception is `studio`,
+ * which starts that backend and the editor (lib/studio.ts). Results carry data for
  * the model plus a glance card for the notch.
  *
  * Also registered:
@@ -23,6 +24,7 @@ import { API_URL, BackendError, postQuietly, runCommand } from "./lib/backend.ts
 import { parseFastCommand } from "./lib/fastpath.ts";
 import { type Block, glanceResult, sanitizeCard } from "./lib/glance.ts";
 import { defineReminderActions, triggerReminder } from "./lib/reminders.ts";
+import { findEditor, health, openStudio, stopStudio, studioPage, WEB_URL } from "./lib/studio.ts";
 
 interface ManifestTool {
   name: string;
@@ -75,13 +77,85 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   return callTool(name, args);
 });
 
-async function callTool(name: string, args: Record<string, unknown>) {
-  const isExport = name === "export";
+/** How long each backend command may take; sync tools should stay well under 30 s. */
+const TIMEOUTS: Record<string, number> = {
+  export: 15 * 60_000,
+  open_url: 15 * 60_000,
+  autopilot: 28_000,
+  open_video: 25_000,
+  list_videos: 20_000,
+};
+// Tools that begin a session: if nothing is running yet, start it rather than fail.
+const STARTS_SESSION = new Set(["list_videos", "open_video", "open_url"]);
+
+async function runStartingIfNeeded(name: string, args: Record<string, unknown>) {
+  const opts = { timeoutMs: TIMEOUTS[name] ?? 8_000 };
   try {
-    const res = await runCommand(name, args, { timeoutMs: isExport ? 15 * 60_000 : 8_000 });
+    return await runCommand(name, args, opts);
+  } catch (err) {
+    if (DRY_RUN_OPEN || !STARTS_SESSION.has(name) || !(err instanceof BackendError) || !err.unreachable) throw err;
+    await openStudio();
+    return runCommand(name, args, opts);
+  }
+}
+
+/** Bring the studio to the front of the browser if no tab is connected to the backend. */
+async function showEditor(origin?: string) {
+  if (DRY_RUN_OPEN || process.env.CUT_OPEN_BROWSER === "0" || (await health())?.editor_connected) return;
+  const editor = origin ?? (await findEditor()) ?? (await openStudio()).editor;
+  const [cmd, args] = openCommand(studioPage(editor), false);
+  spawn(cmd, args, { detached: true, stdio: "ignore", windowsHide: true }).unref();
+}
+
+async function studio(action: unknown) {
+  const card = (title: string, ...pairs: Array<[string, string]>) =>
+    glanceResult(sanitizeCard([
+      { type: "header", title: "Cut!", icon: "bolt", trailing: title },
+      { type: "keyValue", pairs: pairs.map(([k, v]) => [k, v.slice(0, 64)]) },
+    ], title));
+
+  if (action === "stop") {
+    const stopped = DRY_RUN_OPEN ? [] : await stopStudio();
+    const message = stopped.length ? `Stopped the ${stopped.join(" and ")}.` : "There was nothing I had started.";
+    return text({ stopped, message, ...card("Stopped", ["Stopped", stopped.join(", ") || "nothing"]) });
+  }
+  if (action === "status") {
+    const [backend, editor] = DRY_RUN_OPEN ? [null, null] : await Promise.all([health(), findEditor()]);
+    const page = editor && studioPage(editor);
+    const result = { backend: !!backend, editor: page, editor_connected: !!backend?.editor_connected };
+    return text({
+      ...result,
+      message: backend && editor ? "Cut! is running." : "Cut! isn't fully running. Say “open Cut”.",
+      ...card("Status", ["Backend", backend ? "running" : "off"], ["Editor", page ?? "off"]),
+    });
+  }
+  const opened = DRY_RUN_OPEN ? { editor: WEB_URL, started: [] as string[] } : await openStudio();
+  await showEditor(opened.editor);
+  const message = opened.started.length ? `Started the ${opened.started.join(" and ")}.` : "Cut! is open.";
+  return text({
+    editor: studioPage(opened.editor),
+    started: opened.started,
+    message,
+    next: "Call list_videos or open_video to load footage.",
+    ...card("Open", ["Editor", studioPage(opened.editor)], ["Next", "“Show my videos”"]),
+  });
+}
+
+async function callTool(name: string, args: Record<string, unknown>) {
+  try {
+    if (name === "studio") return await studio(args.action);
+    const res = await runStartingIfNeeded(name, args);
     const card = sanitizeCard(res.card ?? [], res.message || name);
-    if (isExport) await announceExport(res.result ?? {});
-    return text({ ...(res.result ?? {}), message: res.message, ...glanceResult(card) });
+    const result = res.result ?? {};
+    let warning: string | undefined;
+    try {
+      if (name === "export") await announceExport(result);
+      if (STARTS_SESSION.has(name)) await showEditor();
+      if (name === "show_export" && result.path) openPath(result.path, result.action !== "play");
+    } catch (err) {
+      warning = err instanceof Error ? err.message : String(err); // the command itself succeeded
+    }
+    return text({ ...result, message: res.message, ...(warning ? { warning } : {}), ...glanceResult(card) });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return toolError(message);

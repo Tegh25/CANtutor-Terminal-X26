@@ -10,6 +10,9 @@ export interface FastCommand {
   args: Record<string, unknown>;
 }
 
+const WORDS = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+const spokenNumber = (s: string) => (WORDS.includes(s) ? WORDS.indexOf(s) + 1 : Number(s));
+
 const RULES: Array<[RegExp, (m: RegExpMatchArray) => FastCommand]> = [
   [/^(play|play it|roll it|action|resume)$/, () => ({ tool: "playback", args: { action: "play" } })],
   [/^(pause|stop|hold on|hold it)$/, () => ({ tool: "playback", args: { action: "pause" } })],
@@ -29,6 +32,13 @@ const RULES: Array<[RegExp, (m: RegExpMatchArray) => FastCommand]> = [
   [/^(earlier|a bit earlier|a little earlier|too late)$/, () => ({ tool: "nudge_last", args: { direction: "earlier" } })],
   [/^(later|a bit later|a little later|too early)$/, () => ({ tool: "nudge_last", args: { direction: "later" } })],
   [/^caption (.{1,80}?) (here|now)$/, (m) => ({ tool: "caption_here", args: { text: m[1] } })],
+  // Pointing by voice.
+  [/^(next sentence|focus the next one)$/, () => ({ tool: "focus", args: { target: "sentence", move: "next" } })],
+  [/^(previous sentence|focus the one before)$/, () => ({ tool: "focus", args: { target: "sentence", move: "previous" } })],
+  [/^(select this|focus here|focus on this|focus this)$/, () => ({ tool: "focus", args: { target: "sentence", move: "here" } })],
+  [/^(clear focus|clear the focus|deselect|unfocus)$/, () => ({ tool: "focus", args: { move: "clear" } })],
+  [/^(?:focus|select)(?: on)? sentence(?: number)? (\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten)$/,
+    (m) => ({ tool: "focus", args: { target: "sentence", number: spokenNumber(m[1]) } })],
 ];
 
 export function normalize(transcript: string): string {
