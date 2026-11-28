@@ -1,11 +1,11 @@
 # Cut!
 
-**Edit video by talking like a director.** Press play, hold `fn`, and say “Cut.” “Zoom here.” “Remove the dead air.” “Make this the hook.” “Export for TikTok.”
+**Edit video by talking like a director.** Press play, hold your VoiceOS key (`fn` on Mac by default), and say “Cut.” “Zoom here.” “Remove the dead air.” “Make this the hook.” “Export for TikTok.”
 
 Cut! is a web app plus a [VoiceOS](https://docs.voiceos.com/integrations) integration. VoiceOS is how you talk to it; the web app is the monitor; the backend owns the edit and renders the final video with ffmpeg. Product spec: [Cut_Video_Editor_Product_Spec.md](Cut_Video_Editor_Product_Spec.md).
 
 ```
-You: hold fn + speak
+You: hold VoiceOS key + speak
    │
    ▼
 VoiceOS ──transcript hook (instant “cut / zoom / slow-mo / undo”)──┐
@@ -42,11 +42,53 @@ open http://localhost:3000          # landing page
 open http://localhost:3000/studio   # the editor
 ```
 
-**Connect VoiceOS:** Apps → Custom → **Install from folder** → pick `voiceos-integration/`. Approve the permissions (network to localhost, background, notify, transcript access). After editing the manifest or server, press **Reload** on the integration.
-
-Then: press play (or say **“Action”**), hold `fn`, and direct.
+Then connect VoiceOS ([step by step below](#connect-voiceos)), press play (or say **“Action”**), hold your VoiceOS push-to-talk key, and direct.
 
 > No VoiceOS handy? Type what you would say into the studio's command bar (press `/` to focus it), or click a suggestion chip.
+
+## Connect VoiceOS
+
+Cut! only works by voice once VoiceOS has loaded **this repo's** `voiceos-integration/` folder. Follow these steps in order; the checks at the end tell you whether it's really connected.
+
+**Before you start**
+
+1. The backend (`:8000`) and web app (`:3000`) are running (`scripts/dev.sh` or `scripts\dev.ps1`) and `http://localhost:8000/api/health` answers `{"ok":true,…}`.
+2. `cd voiceos-integration && bun install && bun connect.ts` — checks the manifest, packages, backend and web app, and prints the install path. (On Windows its ffmpeg line can say ✗ even when the backend found its own copy; trust `/api/health` and an actual import instead.)
+3. **No other "cut" integration is installed or enabled.** In particular, delete anything built with VoiceOS's *Integration Studio* (e.g. a generated "CANtutor Editor"). It has its own `cut_segment` tool that answers "Action completed" without ever touching the Cut! backend, so VoiceOS *looks* like it is running your commands while the UI never changes. See [Troubleshooting](#voiceos-troubleshooting).
+
+**Install**
+
+1. In VoiceOS open **Apps → Custom → Install from folder** (VoiceOS 0.1.43). The VoiceOS docs say *Settings → Agent Mode → Integrations*; in the app that menu doesn't have it.
+2. Pick the `voiceos-integration/` folder (the one containing `voiceos.integration.json`), review the consent sheet (network to localhost, background, notify, transcript access) and approve.
+3. Open the integration's page and confirm it is **On**. Its tool list should show Cut! tools (`cut_here`, `zoom_here`, `open_video`, `autopilot`, …), not `cut_segment` / `inspect_timeline`.
+4. After *any* change to the manifest or `server.ts`, press **Reload** on the integration. Tools update on the next turn.
+5. Open the editor at `http://localhost:3000/studio`, load a clip and press play, put the browser in front, then use your VoiceOS push-to-talk key (default `fn` on Mac; whatever you set on Windows, e.g. Ctrl+Alt) in **Agent Mode** and say “Pause”, then “Cut.” Plain dictation only types text and never reaches integrations.
+
+**Check it's connected**
+
+| Check | Good result |
+|---|---|
+| `curl http://localhost:8000/api/health` | `"editor_connected": true` once the studio tab is open |
+| VoiceOS log (`%APPDATA%\VoiceOS\logs\main.log` on Windows; search it for `custom MCP tool`) | `Executing custom MCP tool: <id>/cut_here` — not `…/cut_segment` |
+| `cd voiceos-integration && bun verify.ts` | All checks passed (add `--live` against the running backend) |
+| The studio's director's log | A line appears for each command you say |
+
+**Notes that save time**
+
+- *Don't use the SDK commands from the VoiceOS docs.* `bunx @voiceos/integration-sdk …` returns 404 on npm; the SDK isn't published. This repo's `validate.ts` / `verify.ts` replace it, and nothing on the docs' "Build with code" page installs a folder from the command line.
+- *Moved or copied folder.* The integration finds the backend relative to itself. If VoiceOS runs a copy from somewhere else, set **Configure → Cut! project folder** to this repo's path.
+- *Last resort if there's no install button in your VoiceOS build:* copy `voiceos-integration/` (without `node_modules`) over an existing custom integration's folder in `%APPDATA%\VoiceOS\custom-mcps\<name>\`, keep that folder's `run.cmd` / `run.sh`, keep its manifest `id` and `"runtime": {"command": "/bin/zsh", "args": ["run.sh"]}`, run `bun install` there, then press **Reload**. Back the folder up first, and never hand-edit VoiceOS's `config.json`.
+
+### VoiceOS troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| VoiceOS says it ran “cut”/“action”, but nothing changes in the studio | Wrong integration is running (a generated stand-in), or the studio tab isn't open and playing. Check the log line above, remove the stand-in, keep the studio tab open. |
+| “Action” works but “Cut” doesn't | “Action” is VoiceOS's own playback control. Cut!'s tools only run once this integration is installed, on, and reloaded. |
+| “Open the Cut! editor in your browser and press play first.” | The backend is up but no studio tab is connected. Open `/studio` and press play. |
+| Fast commands (“cut”, “undo”) are slow or go through the agent | The transcript hook didn't fire. It has no `apps` filter on purpose (see Notes), so check the integration is On, Reloaded, and Transcript access is enabled on its page. |
+| Integration fails to start | `bun` / `bun install` problem. Run `bun server.ts` in `voiceos-integration/` and read the error, or `bun verify.ts`. |
+| Backboard transcript has no word timing | See [Transcription](#transcription-footage-only-commands-come-from-voiceos); local whisper is the precise fallback. |
 
 ## What you can say
 
@@ -138,7 +180,7 @@ cd web && npx tsc --noEmit && npx next build
 ## Notes
 
 - The official `@voiceos/integration-sdk` package isn't on the public npm registry, so the server speaks the documented wire protocol directly (`_voiceos_glance` cards, `voiceos_hook_*` tools with `payload_json`, `voiceos/reminders/trigger` + `voiceos/reminders/action`). If you have the SDK CLI, also run `bunx @voiceos/integration-sdk validate voiceos.integration.json`.
-- The integration only listens for editing commands while a browser is frontmost (hook `apps` filter), and the manifest summary says so.
+- The integration only acts on editing commands while a browser is frontmost. That check lives in the hook code (`isBrowserInFront` in `voiceos-integration/lib/fastpath.ts`), not in the manifest's `apps` list, because that list takes macOS bundle ids that never match on Windows (VoiceOS reports apps there as e.g. `brave`, `chrome.exe`). The manifest summary says so.
 - The backend only answers requests addressed to localhost, and from browsers only the editor on port 3000. Running the web app elsewhere? Set `CUT_CORS_ORIGINS` in `backend/.env`. Imports and uploads accept video files only.
 - Video stays on your machine; only extracted audio (transcription) and transcript text (semantic commands) leave it, and only to the provider you configure.
 
