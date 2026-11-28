@@ -77,7 +77,8 @@ const manifestErrors = validateManifest(manifest);
 manifestErrors.length ? manifestErrors.forEach((e) => fail(`manifest: ${e}`)) : ok("manifest is valid");
 
 const transport = new StdioClientTransport({
-  command: "bun",
+  // Spawn the running Bun binary directly: on Windows a bare "bun" resolves to a cmd.exe shim.
+  command: process.execPath,
   args: ["server.ts"],
   cwd: fileURLToPath(new URL(".", import.meta.url)),
   env: { ...(process.env as Record<string, string>), CUT_API_URL: apiUrl, CUT_DRY_RUN_OPEN: "1" },

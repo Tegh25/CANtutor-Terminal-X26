@@ -15,6 +15,7 @@
 
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { basename, dirname, extname, resolve } from "node:path";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
@@ -140,20 +141,29 @@ async function announceExport(result: Record<string, unknown>) {
     message: `Your ${result.label ?? "video"} cut is ready: ${result.name ?? "export"}${mb ? ` (${mb})` : ""}.`,
     speak: true,
     actions: [
-      { id: "reveal_export", label: "Show in Finder" },
+      { id: "reveal_export", label: process.platform === "darwin" ? "Show in Finder" : "Show in folder" },
       { id: "play_export", label: "Play it" },
     ],
     data: { path },
   });
 }
 
+/** Reveal or play an export with the OS's own handler (macOS, Windows, Linux). */
+export function openCommand(file: string, reveal: boolean, platform = process.platform): [string, string[]] {
+  if (platform === "darwin") return ["open", reveal ? ["-R", file] : [file]];
+  if (platform === "win32") return reveal ? ["explorer.exe", [`/select,${file}`]] : ["cmd.exe", ["/c", "start", "", file]];
+  return ["xdg-open", [reveal ? dirname(file) : file]];
+}
+
 function openPath(path: unknown, reveal: boolean) {
-  const p = String(path ?? "");
-  if (!p.endsWith(".mp4") || !p.includes("/exports/") || !existsSync(p)) {
+  const p = resolve(String(path ?? ""));
+  // Only ever open our own exports: <data>/<project>/exports/<name>.mp4 (any path separator).
+  if (extname(p).toLowerCase() !== ".mp4" || basename(dirname(p)) !== "exports" || !existsSync(p)) {
     throw new Error("That export file is gone. Export again.");
   }
   if (DRY_RUN_OPEN) return;
-  spawn("open", reveal ? ["-R", p] : [p], { detached: true, stdio: "ignore" }).unref();
+  const [cmd, args] = openCommand(p, reveal);
+  spawn(cmd, args, { detached: true, stdio: "ignore", windowsHide: true }).unref();
 }
 
 defineReminderActions(server, {
@@ -163,7 +173,9 @@ defineReminderActions(server, {
 
 // --------------------------------------------------------------------------- go
 
-await server.connect(new StdioServerTransport());
-console.error(`[cut] MCP server ready (${TOOLS.length} tools, backend ${API_URL}, fast hook ${FAST_HOOK ? "on" : "off"})`);
+if (import.meta.main) {
+  await server.connect(new StdioServerTransport());
+  console.error(`[cut] MCP server ready (${TOOLS.length} tools, backend ${API_URL}, fast hook ${FAST_HOOK ? "on" : "off"})`);
+}
 
 export type { Block };

@@ -27,14 +27,15 @@ voiceos-integration/ (MCP server, stdio)  ──HTTP──►  backend/ (FastAPI
 
 ## Quick start
 
-Requirements: macOS, `ffmpeg`, Python 3.11+, Node 20+, [Bun](https://bun.sh), and the VoiceOS desktop app.
+Requirements: macOS or Windows, `ffmpeg`, Python 3.11+, Node 20+, [Bun](https://bun.sh), and the VoiceOS desktop app.
 
 ```bash
 # 1. Configure (optional keys — see "Transcription" below)
 cp backend/.env.example backend/.env
 
 # 2. Start backend (:8000) + web app (:3000)
-scripts/dev.sh
+scripts/dev.sh                                              # macOS / Linux
+powershell -ExecutionPolicy Bypass -File scripts\dev.ps1    # Windows
 
 # 3. Open the editor and drop in a clip (or generate one)
 open http://localhost:3000
@@ -81,22 +82,30 @@ Then: press play (or say **“Action”**), hold `fn`, and direct.
 
 `CUT_TRANSCRIBER=auto` tries, in order:
 
-1. **Backboard.io** (`BACKBOARD_API_KEY`) — spec default; also used for semantic commands and style memory.
+1. **Backboard.io** (`BACKBOARD_API_KEY`) — spec default; also used for semantic commands and style memory. Word timestamps come back in `voice_records.stt.provider_output.openai.words` only when the options are nested under `voice.stt.provider_options.openai` (`response_format: verbose_json`, `timestamp_granularities: ["word"]`); punctuation is copied back from the transcript.
 2. **OpenAI Whisper** directly (`OPENAI_API_KEY`) — note: if this variable is set in your shell, `auto` will use it.
 3. **Local faster-whisper** — offline: `backend/.venv/bin/pip install -r backend/requirements-local.txt` (downloads the `base.en` model on first use).
 4. **None** — Cut! still works: cuts snap to pauses and dead air is cut from silence detection; word features are disabled.
+
+A provider that answers without word timestamps is skipped for the next one; if only plain text comes back, Cut! spreads it over the detected speech (`provider: backboard~`) so fillers, find and captions still work approximately. Word timings are then refined against the audio's silences (fixes Whisper's stretched/zero-length word glitches).
 
 Semantic commands (“find…”, punchlines) use Backboard → OpenAI → a keyword/heuristic fallback, so they never hard-fail.
 
 ## Tests
 
 ```bash
-cd backend && .venv/bin/python -m pytest -q          # timeline math + full import→edit→export (real ffmpeg)
+cd backend && .venv/bin/python -m pytest -q          # timeline math, transcription fallbacks, import→edit→export (real ffmpeg)
 cd voiceos-integration && bun test && bun verify.ts   # fast-path parser; MCP smoke test vs mock backend
 cd voiceos-integration && bun verify.ts --live        # same, against the running backend with a clip loaded
 cd voiceos-integration && bun validate.ts             # manifest rules from the VoiceOS manifest reference
 cd web && npx tsc --noEmit && npx next build
 ```
+
+## Platform notes
+
+- **macOS** is the primary target (VoiceOS's integration docs describe the Mac notch). Everything above is tested there.
+- **Windows:** use `scripts\dev.ps1`. If ffmpeg isn't on PATH, `pip install static-ffmpeg` (the backend finds it automatically) or set `FFMPEG` / `FFPROBE` in `backend/.env`. Export buttons use Explorer instead of Finder. `make_sample.sh` is macOS-only (it uses `say`).
+- `tools/list` returns 23 tools: the 21 manifest tools plus the two hidden `voiceos_hook_*` hook tools.
 
 ## Notes
 

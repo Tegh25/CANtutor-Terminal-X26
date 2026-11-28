@@ -184,7 +184,7 @@ def ask(content: str, system_prompt: str, thread_id: str | None = None) -> dict:
 
 - **Semantic commands** (`find`, `make_hook`, "do my usual"): send the transcript plus the user request, get back a JSON edit op, validate it against the edit-list schema, then apply it. Use a small, fast model (for example `gpt-4o-mini`) for latency.
 - **Style learning:** reuse one `assistant_id` per user with `memory: "Auto"` so Backboard remembers repeated preferences across sessions.
-- **Transcription:** `multipart/form-data` with `audio_file`, `voice={"stt":{"provider":"openai","model":"whisper-1", ...}}` and `send_to_llm=false`.
+- **Transcription:** `multipart/form-data` with `audio_file`, `voice={"stt":{"provider":"openai","model":"whisper-1","provider_options":{"openai":{"response_format":"verbose_json","timestamp_granularities":["word"]}}}}` and `send_to_llm=false`. The options **must** be nested under `provider_options.openai` (placed directly on `stt` they are ignored and `provider_output` is `null`). Words arrive in `voice_records.stt.provider_output.openai.words` (verified).
 - Treat model output as untrusted: parse JSON, validate, clamp times to the video duration.
 
 ---

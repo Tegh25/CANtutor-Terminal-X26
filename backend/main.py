@@ -30,7 +30,7 @@ from cut import commands as cmds
 from cut import config, media, style, transcribe
 from cut.commands import CommandError, Ctx, live
 from cut.project import Project, store
-from cut.timeline import compute_plan, sentences
+from cut.timeline import compute_plan, refine_words, sentences
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("cut.api")
@@ -183,6 +183,7 @@ def _process(project: Project) -> None:
             push_state(project)
             try:
                 words, provider = transcribe.transcribe(audio)
+                words = refine_words(words, project.silences)
                 project.transcript = {"status": "done" if words else "unavailable", "words": words,
                                       "provider": provider}
             except transcribe.TranscriptionError as exc:

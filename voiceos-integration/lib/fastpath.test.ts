@@ -30,3 +30,13 @@ describe("transcript fast path", () => {
     });
   }
 });
+
+import { openCommand } from "../server.ts";
+
+describe("export open commands", () => {
+  test("macOS reveals in Finder", () => expect(openCommand("/x/exports/a.mp4", true, "darwin")).toEqual(["open", ["-R", "/x/exports/a.mp4"]]));
+  test("Windows selects in Explorer", () =>
+    expect(openCommand("C:\\x\\exports\\a.mp4", true, "win32")).toEqual(["explorer.exe", ["/select,C:\\x\\exports\\a.mp4"]]));
+  test("Windows plays with the default app", () =>
+    expect(openCommand("C:\\x\\exports\\a.mp4", false, "win32")[0]).toBe("cmd.exe"));
+});

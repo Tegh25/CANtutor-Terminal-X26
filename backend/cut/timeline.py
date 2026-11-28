@@ -74,6 +74,31 @@ def is_filler(text: str) -> bool:
     return norm_word(text) in FILLERS
 
 
+def refine_words(words: list[dict], silences: list[Range]) -> list[dict]:
+    """Repair common ASR timing glitches using the audio itself.
+
+    - A near-zero-length word right after a stretched one (Whisper often does
+      this at the end of a phrase) gets a share of the neighbour's span.
+    - Words never extend into detected silence: ends are pulled back to where
+      the silence starts and starts pushed to where it ends.
+    """
+    out = [dict(w) for w in words]
+    for i in range(1, len(out)):
+        w, prev = out[i], out[i - 1]
+        if w["end"] - w["start"] < 0.08 and prev["end"] - prev["start"] > 0.4:
+            a, b = prev["start"], w["end"]
+            lp, lw = len(norm_word(prev["text"])) or 1, len(norm_word(w["text"])) or 1
+            mid = a + (b - a) * lp / (lp + lw)
+            prev["end"], w["start"] = round(mid, 3), round(mid, 3)
+    for w in out:
+        for a, b in silences:
+            if w["start"] < a < w["end"] and (a - w["start"]) >= 0.5 * (w["end"] - w["start"]):
+                w["end"] = round(max(w["start"] + 0.05, a), 3)
+            elif w["start"] < b < w["end"] and (w["end"] - b) >= 0.5 * (w["end"] - w["start"]):
+                w["start"] = round(min(w["end"] - 0.05, b), 3)
+    return out
+
+
 def sentences(words: list[dict]) -> list[dict]:
     """Group words into sentences on terminal punctuation or long pauses."""
     out: list[dict] = []

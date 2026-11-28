@@ -130,8 +130,8 @@ def punchline_words(words: list[dict], sents: list[dict]) -> tuple[list[int], st
     listing = "\n".join(f"{i}: {w['text']}" for i, w in enumerate(words))
     parsed = ask_json(
         "You are a short-form video editor. Pick the punchline words a TikTok editor would highlight "
-        "in yellow: the key payoff word or two of each joke or point. Reply with JSON {\"words\": [indices]}. "
-        "Pick at most one word in five.",
+        "in yellow: the key payoff word or two of each sentence (the surprising or emphatic words). "
+        "Reply with JSON {\"words\": [indices]}. Pick one or two words per sentence, never filler words.",
         f"Words (index: text):\n{listing}",
     )
     if parsed is not None and isinstance(parsed.get("words"), list):

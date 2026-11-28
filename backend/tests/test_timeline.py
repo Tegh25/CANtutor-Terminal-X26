@@ -102,3 +102,14 @@ def test_sentence_at_prefers_the_sentence_that_starts_there():
     assert sentence_at(words, 0.9)["text"] == "One."
     assert sentence_at(words, 1.02)["text"] == "One."
     assert sentence_at(words, 5.0) is None
+
+
+def test_refine_words_fixes_whisper_tail_glitch():
+    from cut.timeline import refine_words
+    words = [{"text": "edit", "start": 3.66, "end": 3.82}, {"text": "a", "start": 3.82, "end": 4.54},
+             {"text": "video.", "start": 4.54, "end": 4.56}, {"text": "Ah,", "start": 6.28, "end": 6.56}]
+    out = refine_words(words, [[4.386, 6.245]])
+    a, video = out[1], out[2]
+    assert a["end"] - a["start"] < 0.2          # "a" no longer stretched
+    assert video["end"] - video["start"] > 0.2  # "video" has a real span
+    assert video["end"] <= 4.39                 # and stops where the silence starts

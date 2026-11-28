@@ -22,7 +22,7 @@ const FLASH: Record<string, string> = {
   remove_fillers: "✨ CLEANED",
   make_hook: "🪝 HOOK",
   set_caption_style: "💬 CAPTIONS",
-  reframe: "▯ REFRAMED",
+  reframe: "📐 REFRAMED",
   undo: "↶ UNDO",
   redo: "↷ REDO",
   apply_style: "✨ YOUR USUAL",

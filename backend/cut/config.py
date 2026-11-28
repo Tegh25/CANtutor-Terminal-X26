@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -13,8 +14,25 @@ load_dotenv(BACKEND_DIR / ".env")
 DATA_DIR = Path(os.environ.get("CUT_DATA_DIR", BACKEND_DIR / "data")).resolve()
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
-FFMPEG = os.environ.get("FFMPEG", "ffmpeg")
-FFPROBE = os.environ.get("FFPROBE", "ffprobe")
+def _find_ffmpeg() -> tuple[str, str]:
+    """ffmpeg/ffprobe from FFMPEG/FFPROBE, then PATH, then the static-ffmpeg pip package."""
+    ff, fp = os.environ.get("FFMPEG"), os.environ.get("FFPROBE")
+    if ff and fp:
+        return ff, fp
+    ff = ff or shutil.which("ffmpeg")
+    fp = fp or shutil.which("ffprobe")
+    if ff and fp:
+        return ff, fp
+    try:  # pip install static-ffmpeg (handy on Windows without winget/choco)
+        from static_ffmpeg import run  # type: ignore
+
+        sff, sfp = run.get_or_fetch_platform_executables_else_raise()
+        return ff or sff, fp or sfp
+    except Exception:
+        return ff or "ffmpeg", fp or "ffprobe"
+
+
+FFMPEG, FFPROBE = _find_ffmpeg()
 
 # Backboard.io: one key for transcription + LLM calls (see the spec).
 BACKBOARD_URL = os.environ.get("BACKBOARD_URL", "https://app.backboard.io/api").rstrip("/")
@@ -28,6 +46,8 @@ OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
 # auto | backboard | openai | local | none
 TRANSCRIBER = os.environ.get("CUT_TRANSCRIBER", "auto").strip().lower()
 LOCAL_WHISPER_MODEL = os.environ.get("CUT_LOCAL_WHISPER_MODEL", "base.en")
+# Optional ISO 639-1 hint for footage transcription (blank = auto-detect).
+TRANSCRIBE_LANGUAGE = os.environ.get("CUT_LANGUAGE", "").strip()
 
 # The "here" problem: how far back in time a spoken command refers to.
 # Agent/tool path: speech + ASR + agent routing + MCP call.
