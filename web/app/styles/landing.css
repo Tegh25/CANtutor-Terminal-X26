@@ -215,7 +215,7 @@
 .ba-bar { display: flex; gap: 4px; height: 46px; }
 .ba-bar span { flex: 1; border-radius: 6px; border: 2px solid #000; }
 .ba-bar .talk { background: var(--sky); } .ba-bar .dead { background: repeating-linear-gradient(45deg, #34303f 0 6px, #211e29 6px 12px); }
-.ba-bar .um { background: #ff9f0a; } .ba-bar .hook { background: var(--tomato); }
+.ba-bar .filler { background: #ff9f0a; } .ba-bar .hook { background: var(--tomato); }
 .ba-bar.cut { width: 34%; transition: width 1.6s var(--ease-out); }
 .ba-board:not(.go) .ba-bar.cut { width: 100%; }
 .ba-time { font: 900 28px var(--font-display); text-align: right; }

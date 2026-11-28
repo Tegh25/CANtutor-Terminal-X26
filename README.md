@@ -59,7 +59,7 @@ Then: press play (or say **“Action”**), hold `fn`, and direct.
 | “Delete this part.” | Remove the sentence playing, or what you point at (word, clip) |
 | “Earlier.” · “Later.” | Nudge the last edit if it landed off the beat |
 | “Mark this.” · “Bad take.” | Markers |
-| “Remove the dead air and every um.” | Strip fillers + long pauses (confirmation card) |
+| “Remove the dead air and filler words.” | Strip fillers + long pauses (confirmation card) |
 | “Find where I talk about the price.” | Jump there |
 | “Make this the hook.” | Move the sentence you point at to the start (confirmation card) |
 | “TikTok captions, yellow on punchlines.” | Word-by-word captions with highlighted punchlines |

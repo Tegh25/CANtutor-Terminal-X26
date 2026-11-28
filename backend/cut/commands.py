@@ -405,7 +405,7 @@ def remove_fillers(project, args, ctx):
                 silence_ranges.append([w["end"] + pad, nxt["start"] - pad])
     silence_ranges = merge_ranges(silence_ranges)
     if not filler_ranges and not silence_ranges:
-        raise CommandError("No 'um's or dead air found. The clip is already tight.")
+        raise CommandError("No filler words or dead air found. The clip is already tight.")
     before = _plan(project)["out_duration"]
     dur = project.editlist["duration"]
 
@@ -425,10 +425,10 @@ def remove_fillers(project, args, ctx):
                    "seconds_saved": round(saved, 2), "duration_before": before, "duration_after": after},
         "card": [header("Cleaned up", icon="sparkle"), {"type": "stats", "items": [
             {"label": "Length", "value": f"{fmt(before)}→{fmt(after)}"[:20], "tone": "good"},
-            {"label": "Ums removed", "value": str(len(filler_ranges))},
+            {"label": "Fillers cut", "value": str(len(filler_ranges))},
             {"label": "Pauses cut", "value": str(len(silence_ranges))},
         ]}],
-        "message": f"{fmt(before)} → {fmt(after)} · {len(filler_ranges)} ums · {len(silence_ranges)} pauses",
+        "message": f"{fmt(before)} → {fmt(after)} · {len(filler_ranges)} fillers · {len(silence_ranges)} pauses",
     }
 
 

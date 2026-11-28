@@ -288,7 +288,7 @@
     {
       "name": "remove_fillers",
       "title": "Remove dead air",
-      "description": "Strip filler words (um, uh) and long pauses from the whole video in the Cut! editor. Use when the user says 'remove the dead air', 'remove every um', 'tighten it up', or 'clean it up'.",
+      "description": "Strip filler words and long pauses from the whole video in the Cut! editor. Use when the user says 'remove the dead air', 'remove the filler words', 'tighten it up', or 'clean it up'.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -302,11 +302,11 @@
         "schemaVersion": 1,
         "root": {
           "type": "card",
-          "title": "Remove ums and dead air",
+          "title": "Remove filler words and dead air",
           "children": [
             {
               "type": "text",
-              "text": "Cuts every um and uh from the whole video. You can undo it.",
+              "text": "Cuts filler words and long pauses from the whole video. You can undo it.",
               "variant": "caption",
               "color": "muted"
             },
@@ -937,7 +937,7 @@
       "utterances": {
         "en": [
           "Remove the dead air",
-          "Remove the dead air and every um",
+          "Remove the dead air and filler words",
           "Tighten it up"
         ]
       },

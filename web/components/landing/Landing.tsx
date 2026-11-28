@@ -60,7 +60,7 @@ const DECK: Record<string, Array<{ say: string; does: string; icon: string }>> =
     { say: "Earlier.", does: "Landed a hair late? Nudges your last edit back.", icon: "⏪" },
   ],
   "Whole video": [
-    { say: "Remove the dead air and every um.", does: "Strips filler words and long pauses across the whole take.", icon: "✨" },
+    { say: "Remove the dead air and filler words.", does: "Strips filler words and long pauses across the whole take.", icon: "✨" },
     { say: "Find where I talk about the price.", does: "Jumps straight to it. No scrubbing.", icon: "📍" },
     { say: "TikTok captions, yellow on punchlines.", does: "Word-by-word captions with the payoff words highlighted.", icon: "🟨" },
     { say: "Make it vertical.", does: "Reframes to 9:16 for TikTok, Reels and Shorts.", icon: "📱" },
@@ -189,7 +189,7 @@ export default function Landing() {
               <li>Find the split tool. Split. Miss by 3 frames.</li>
               <li>Keyframe a zoom. Ease it. Undo. Again.</li>
               <li>Hand-time every caption word.</li>
-              <li>Export. Notice the “um.” Start over.</li>
+              <li>Export. Spot a stumble. Start over.</li>
             </ul>
             <div className="vs-clock">⏰ 2 hours</div>
           </Reveal>
@@ -215,7 +215,7 @@ export default function Landing() {
         </Reveal>
         <div className="steps">
           {[
-            { n: "1", t: "Drop your raw take", d: "Rambly, long, full of “um”s — perfect. Cut! transcribes every word with its exact timing.", art: <ArtDrop /> },
+            { n: "1", t: "Drop your raw take", d: "Rambly, long, full of filler words — perfect. Cut! transcribes every word with its exact timing.", art: <ArtDrop /> },
             { n: "2", t: "Press play — or say “Action”", d: "The preview is live. Every edit you speak shows up instantly; nothing re-renders.", art: <ArtPlay /> },
             { n: "3", t: "Direct out loud", d: "Say what you want, the moment you see it. Cut! knows exactly where “here” is.", art: <ArtDirect /> },
           ].map((s, i) => (
@@ -409,7 +409,7 @@ function BeforeAfter() {
           <span className="ba-label">Raw take</span>
           <div className="ba-bar raw">
             {Array.from({ length: 14 }).map((_, i) => (
-              <span key={i} className={i % 3 === 1 ? "dead" : i % 5 === 3 ? "um" : "talk"} />
+              <span key={i} className={i % 3 === 1 ? "dead" : i % 5 === 3 ? "filler" : "talk"} />
             ))}
           </div>
           <span className="ba-time">1:52</span>
@@ -432,7 +432,7 @@ function BeforeAfter() {
 function NotchDemo() {
   const cards = [
     { title: "Cut!", trail: "Cut", rows: [["At", "0:12.4"], ["Snapped to", "gap"]] },
-    { title: "Cut!", trail: "Cleaned up", rows: [["Length", "1:52 → 0:38"], ["Ums removed", "23"]] },
+    { title: "Cut!", trail: "Cleaned up", rows: [["Length", "1:52 → 0:38"], ["Fillers cut", "23"]] },
     { title: "Cut!", trail: "Exported", rows: [["Platform", "TikTok"], ["Size", "1080×1920 · 9 MB"]] },
   ];
   const [i, setI] = useState(0);

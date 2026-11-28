@@ -21,7 +21,7 @@ export function phraseToCommand(input: string): { name: string; args: Record<str
     [/^(earlier|later)$/, (m) => ({ name: "nudge_last", args: { direction: m[1] } })],
     [/^undo$/, () => ({ name: "undo", args: {} })],
     [/^redo$/, () => ({ name: "redo", args: {} })],
-    [/remove .*(dead air|um)/, () => ({ name: "remove_fillers", args: { include_silence: true } })],
+    [/remove .*(dead air|filler|um)/, () => ({ name: "remove_fillers", args: { include_silence: true } })],
     [/^find (where i talk about |where i mention )?(.+)$/, (m) => ({ name: "find", args: { query: m[2] } })],
     [/^make (this|that) the hook$/, () => ({ name: "make_hook", args: {} })],
     [/captions?.*punchline/, () => ({ name: "set_caption_style", args: { preset: "tiktok", highlight: "yellow", punchlines: true } })],

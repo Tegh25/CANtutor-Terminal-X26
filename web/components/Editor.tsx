@@ -43,7 +43,7 @@ const CHEATSHEET: Array<[string, string]> = [
   ["Caption “bro what” here.", "pop-up text"],
   ["Delete this part.", "the sentence playing, or what you point at"],
   ["Earlier. · Later.", "fix the last edit"],
-  ["Remove the dead air and every um.", "whole video"],
+  ["Remove the dead air and filler words.", "whole video"],
   ["Find where I talk about …", "jump there"],
   ["Make this the hook.", "point at a sentence"],
   ["TikTok captions, yellow on punchlines.", "word-by-word"],
@@ -375,7 +375,7 @@ function UploadScreen() {
       <h1>
         Roll the <span className="scribble">raw take.</span>
       </h1>
-      <p className="sub">Long, rambly, full of “um”s? Perfect. That’s what we’re here for.</p>
+      <p className="sub">Long, rambly, full of filler words? Perfect. That’s what we’re here for.</p>
       <label
         className={`dropzone ${drag ? "drag" : ""}`}
         onDragOver={(e) => {
