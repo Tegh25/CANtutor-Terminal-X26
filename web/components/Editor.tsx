@@ -1,86 +1,147 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { API_URL, fmt, mediaUrl, runCommand, setLatency, uploadClip } from "../lib/api";
+import { API_URL, fmt, loadSample, mediaUrl, runCommand, setLatency, uploadClip } from "../lib/api";
+import { confetti, confettiFrom, fireworks } from "../lib/confetti";
 import { phraseToCommand } from "../lib/phrases";
 import type { CutEvent } from "../lib/types";
 import { useCut } from "../lib/useCut";
+import Logo from "./brand/Logo";
+import Mascot, { type Mood } from "./brand/Mascot";
 import Player, { type PlayerHandle } from "./Player";
 import Timeline from "./Timeline";
 import Transcript from "./Transcript";
 
-const FLASH: Record<string, string> = {
-  cut_here: "✂ CUT",
-  zoom_here: "🔍 ZOOM",
-  slowmo_here: "🐢 SLOW-MO",
-  speed_clip: "⚡ SPEED",
-  delete_here: "🗑 DELETED",
-  caption_here: "💬 CAPTION",
-  edit_caption: "💬 CAPTION",
-  mark_here: "★ MARKED",
-  nudge_last: "↔ NUDGED",
-  remove_fillers: "✨ CLEANED",
-  make_hook: "🪝 HOOK",
-  set_caption_style: "💬 CAPTIONS",
-  reframe: "📐 REFRAMED",
-  undo: "↶ UNDO",
-  redo: "↷ REDO",
-  apply_style: "✨ YOUR USUAL",
-  save_style: "★ STYLE SAVED",
-  export: "🎬 EXPORTED",
-  find: "📍 FOUND",
+const FLASH: Record<string, [string, Mood]> = {
+  cut_here: ["CUT!", "snap"],
+  zoom_here: ["ZOOM 🔍", "talk"],
+  slowmo_here: ["SLOW-MO 🐢", "talk"],
+  speed_clip: ["SPEED ⚡", "talk"],
+  delete_here: ["GONE 🗑️", "snap"],
+  caption_here: ["CAPTION 💬", "talk"],
+  edit_caption: ["RESTYLED 🎨", "talk"],
+  mark_here: ["MARKED ★", "talk"],
+  nudge_last: ["NUDGED ↔", "think"],
+  remove_fillers: ["SQUEAKY CLEAN ✨", "cheer"],
+  make_hook: ["NEW HOOK 🪝", "cheer"],
+  set_caption_style: ["CAPTIONS ON 💬", "cheer"],
+  reframe: ["REFRAMED 📐", "talk"],
+  undo: ["UNDO ↶", "think"],
+  redo: ["REDO ↷", "think"],
+  apply_style: ["YOUR USUAL 🪄", "cheer"],
+  save_style: ["STYLE SAVED ★", "cheer"],
+  export: ["THAT'S A WRAP 🎬", "cheer"],
+  find: ["FOUND IT 📍", "talk"],
 };
 
 const CHEATSHEET: Array<[string, string]> = [
-  ["Action / Pause / From the top", "transport"],
-  ["Cut", "split right here"],
-  ["Zoom here", "punch-in"],
-  ["Slow-mo this", "0.5× here"],
-  ["Caption “bro what” here", "pop-up text"],
-  ["Delete this part", "the sentence playing or the one you point at"],
-  ["Earlier / Later", "fix the last edit"],
-  ["Remove the dead air and every um", "whole video"],
+  ["Action · Pause · From the top", "playback"],
+  ["Cut.", "split right here"],
+  ["Zoom here.", "punch-in"],
+  ["Slow-mo this.", "half speed here"],
+  ["Caption “bro what” here.", "pop-up text"],
+  ["Delete this part.", "the sentence playing, or what you point at"],
+  ["Earlier. · Later.", "fix the last edit"],
+  ["Remove the dead air and every um.", "whole video"],
   ["Find where I talk about …", "jump there"],
-  ["Make this the hook", "point at a sentence"],
-  ["TikTok captions, yellow on punchlines", "word-by-word"],
-  ["Make it vertical", "9:16"],
-  ["Save my style / Do my usual", "style memory"],
-  ["Export for TikTok", "renders the MP4"],
+  ["Make this the hook.", "point at a sentence"],
+  ["TikTok captions, yellow on punchlines.", "word-by-word"],
+  ["Make it vertical.", "9:16"],
+  ["Save my style. · Do my usual.", "style memory"],
+  ["Export for TikTok.", "renders the MP4"],
 ];
+
+const SUGGEST = ["Action", "Cut", "Zoom here", "Remove the dead air", "TikTok captions yellow on punchlines", "Make it vertical", "Export for TikTok"];
 
 export default function Editor() {
   const { state, events, connected, sendPlayhead, sendHover, onEvent } = useCut();
   const player = useRef<PlayerHandle>(null);
+  const cmdRef = useRef<HTMLInputElement>(null);
   const [time, setTime] = useState({ src: 0, out: 0, playing: false });
-  const [flash, setFlash] = useState<{ text: string; key: number; ok: boolean } | null>(null);
-  const [dev, setDev] = useState(false);
-  const [devText, setDevText] = useState("");
+  const [flash, setFlash] = useState<{ text: string; mood: Mood; key: number; ok: boolean } | null>(null);
+  const [cmd, setCmd] = useState("");
   const [showSettings, setShowSettings] = useState(false);
+  const [coachOpen, setCoachOpen] = useState(true);
+  const [progress, setProgress] = useState({ played: false, edited: false, exported: false });
+  const firstCut = useRef(true);
 
-  useEffect(() => setDev(new URLSearchParams(window.location.search).has("dev")), []);
+  useEffect(() => {
+    setCoachOpen(localStorage.getItem("cut.coach") !== "done");
+  }, []);
 
-  const onTick = useCallback((t: { src: number; out: number; playing: boolean }) => setTime(t), []);
+  const onTick = useCallback((t: { src: number; out: number; playing: boolean }) => {
+    setTime(t);
+    if (t.playing) setProgress((p) => (p.played ? p : { ...p, played: true }));
+  }, []);
 
   useEffect(
     () =>
       onEvent((ev: CutEvent) => {
         if (ev.kind === "playback") return;
-        const text = ev.ok ? FLASH[ev.kind] : "✕ " + ev.message;
-        if (text) setFlash({ text, key: Date.now(), ok: ev.ok });
+        if (!ev.ok) {
+          setFlash({ text: ev.message, mood: "think", key: Date.now(), ok: false });
+          return;
+        }
+        const f = FLASH[ev.kind];
+        if (f) setFlash({ text: f[0], mood: f[1], key: Date.now(), ok: true });
+        if (f && ev.kind !== "find" && ev.kind !== "undo" && ev.kind !== "redo") {
+          setProgress((p) => (p.edited ? p : { ...p, edited: true }));
+        }
+        if (ev.kind === "cut_here" && firstCut.current) {
+          firstCut.current = false;
+          confetti({ y: window.innerHeight * 0.55, count: 90 });
+        }
+        if (ev.kind === "remove_fillers" || ev.kind === "make_hook" || ev.kind === "apply_style") confetti({ count: 60 });
+        if (ev.kind === "export") {
+          setProgress((p) => ({ ...p, exported: true }));
+          fireworks(5);
+          setTimeout(() => confetti({ count: 160 }), 300);
+        }
       }),
     [onEvent],
   );
+
   useEffect(() => {
     if (!flash) return;
-    const id = setTimeout(() => setFlash(null), flash.ok ? 900 : 2600);
+    const id = setTimeout(() => setFlash(null), flash.ok ? 1150 : 2900);
     return () => clearTimeout(id);
   }, [flash]);
+
+  // "/" focuses the command bar, like a search box.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "/" && !(e.target instanceof HTMLInputElement)) {
+        e.preventDefault();
+        cmdRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const sendPhrase = async (phrase: string) => {
+    const c = phraseToCommand(phrase);
+    if (!c) {
+      setFlash({ text: `Didn't catch “${phrase}”. Try one from the list.`, mood: "think", key: Date.now(), ok: false });
+      return;
+    }
+    await runCommand(c.name, c.args);
+  };
 
   if (!state) {
     return (
       <div className="center-screen">
-        <Logo />
-        <p className="dim">{connected ? "Loading…" : `Connecting to the Cut! backend at ${API_URL}…`}</p>
+        <Mascot size={130} mood={connected ? "talk" : "sleep"} />
+        <Logo size={40} dark />
+        <p className="dim">
+          {connected ? (
+            <span className="loading-dots">Setting up the set</span>
+          ) : (
+            <>Waking up the crew at {API_URL}<span className="loading-dots" /></>
+          )}
+        </p>
+        {!connected && <p className="dim small">Is the backend running? Start everything with <code>scripts/dev.sh</code>.</p>}
       </div>
     );
   }
@@ -90,27 +151,36 @@ export default function Editor() {
 
   const ready = !!(plan && editlist);
   const busy = project.status !== "ready" && project.status !== "error";
+  const steps = [
+    { label: "Drop in a clip", done: true },
+    { label: "Say “Action” to play", done: progress.played },
+    { label: "Say “Cut.” while it plays", done: progress.edited },
+    { label: "Say “Export for TikTok”", done: progress.exported },
+  ];
+  const allDone = steps.every((s) => s.done);
 
   return (
     <div className="app">
       <header className="topbar">
-        <Logo small />
-        <span className="filename" title={project.filename}>{project.filename}</span>
-        <span className={`chip ${connected ? "ok" : "bad"}`}>{connected ? "● live" : "○ offline"}</span>
+        <Link href="/" className="home" title="Back to the Cut! homepage">
+          <Logo size={30} dark />
+        </Link>
+        <span className="filename" title={project.filename}>🎞️ {project.filename}</span>
+        <span className={`chip ${connected ? "ok" : "bad"}`}>{connected ? "● on air" : "○ offline"}</span>
         {state.transcript && (
           <span className={`chip ${state.transcript.status === "done" ? "ok" : ""}`}>
-            transcript: {state.transcript.status === "done" ? state.transcript.provider : state.transcript.status}
+            {state.transcript.status === "done" ? `📝 ${state.words?.length ?? 0} words` : `📝 ${state.transcript.status}`}
           </span>
         )}
         {ready && (
           <span className="chip">
-            {fmt(editlist!.duration)} → <b>{fmt(plan!.out_duration)}</b>
+            ⏱ {fmt(editlist!.duration)} → <b>{fmt(plan!.out_duration)}</b>
           </span>
         )}
-        {ready && <span className="chip">{editlist!.aspect === "source" ? "original frame" : editlist!.aspect}</span>}
+        {ready && <span className="chip">{editlist!.aspect === "source" ? "original frame" : `📐 ${editlist!.aspect}`}</span>}
         <span className="spacer" />
-        <span className="dim small">Hold <kbd>fn</kbd> and talk</span>
-        <button className="ghost" onClick={() => setShowSettings((s) => !s)} title="Settings">⚙</button>
+        <span className="dim small">Hold your VoiceOS key and talk · or press <kbd>/</kbd> to type</span>
+        <button className="ghost" onClick={() => setShowSettings((s) => !s)} title="Timing settings">⚙</button>
         <label className="ghost upload-btn" title="Load another clip">
           ⤒ New clip
           <input type="file" accept="video/*" hidden onChange={(e) => e.target.files?.[0] && uploadClip(e.target.files[0])} />
@@ -134,9 +204,12 @@ export default function Editor() {
                   onEvent={onEvent}
                 />
                 {flash && (
-                  <div key={flash.key} className={`flash ${flash.ok ? "" : "error"}`}>{flash.text}</div>
+                  <div key={flash.key} className={`flash ${flash.ok ? "" : "error"}`}>
+                    {flash.ok && <Mascot size={42} mood={flash.mood} />}
+                    {flash.text}
+                  </div>
                 )}
-                {busy && <div className="processing-pill">Processing · {project.status}…</div>}
+                {busy && <div className="processing-pill">Prepping your footage · {project.status}</div>}
               </div>
               <Timeline
                 plan={plan!}
@@ -147,36 +220,73 @@ export default function Editor() {
               />
             </>
           ) : (
-            <div className="center-screen">
+            <div className="center-screen" style={{ minHeight: "50vh" }}>
               {project.status === "error" ? (
-                <p className="error-text">Couldn't process this clip: {project.error}</p>
+                <>
+                  <Mascot size={110} mood="think" />
+                  <p className="error-text">Couldn’t read this clip: {project.error}</p>
+                </>
               ) : (
-                <p className="dim">Reading your clip…</p>
+                <>
+                  <Mascot size={110} mood="talk" />
+                  <p className="dim loading-dots">Reading your footage</p>
+                </>
               )}
             </div>
           )}
-          {dev && (
-            <form
-              className="devbox"
-              onSubmit={async (e) => {
-                e.preventDefault();
-                const phrase = devText;
-                setDevText("");
-                const cmd = phraseToCommand(phrase);
-                if (!cmd) {
-                  setFlash({ text: `✕ Not a command: ${phrase}`, key: Date.now(), ok: false });
-                  return;
-                }
-                await runCommand(cmd.name, cmd.args);
-              }}
-            >
-              <span className="dim small">dev · type what you'd say</span>
-              <input value={devText} onChange={(e) => setDevText(e.target.value)} placeholder="cut · zoom here · export for tiktok" />
-            </form>
-          )}
+          <form
+            className="cmdbar"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const phrase = cmd.trim();
+              setCmd("");
+              if (phrase) await sendPhrase(phrase);
+            }}
+          >
+            <span className="mic">🎙️</span>
+            <input
+              ref={cmdRef}
+              value={cmd}
+              onChange={(e) => setCmd(e.target.value)}
+              placeholder="Type what you'd say… “cut”, “zoom here”, “export for tiktok”"
+              aria-label="Type a command"
+            />
+            <button type="submit">Do it</button>
+          </form>
+          <div className="cmd-suggest">
+            {SUGGEST.map((s) => (
+              <button key={s} onClick={() => sendPhrase(s)}>{s}</button>
+            ))}
+          </div>
         </section>
 
         <aside className="right">
+          {coachOpen && (
+            <div className="coach">
+              <button
+                className="x"
+                aria-label="Hide the guide"
+                onClick={() => {
+                  setCoachOpen(false);
+                  localStorage.setItem("cut.coach", "done");
+                }}
+              >
+                ✕
+              </button>
+              <div className="coach-head">
+                <Mascot size={54} mood={allDone ? "cheer" : "talk"} />
+                <b>{allDone ? "You’re a director now. 🎉" : "Your first take, in 4 lines"}</b>
+              </div>
+              <ol>
+                {steps.map((s) => (
+                  <li key={s.label} className={s.done ? "done" : ""}>
+                    <span className="tick">{s.done ? "✓" : ""}</span>
+                    {s.label}
+                  </li>
+                ))}
+              </ol>
+            </div>
+          )}
           {ready && (
             <Transcript
               words={state.words ?? []}
@@ -192,31 +302,43 @@ export default function Editor() {
             />
           )}
           <div className="log">
-            <div className="panel-title">Director's log</div>
-            {events.length === 0 && <p className="dim small">Your spoken edits show up here.</p>}
+            <div className="panel-title">🎬 Director’s log</div>
+            {events.length === 0 && (
+              <div className="log-empty">
+                <Mascot size={44} mood="sleep" />
+                Quiet on set. Your spoken edits land here.
+              </div>
+            )}
             {events.slice(0, 14).map((ev, i) => (
               <div key={`${ev.at}-${i}`} className={`log-row ${ev.ok ? "" : "bad"}`}>
                 <span className="when">{new Date(ev.at * 1000).toLocaleTimeString([], { minute: "2-digit", second: "2-digit" })}</span>
                 <span className="what">{ev.message}</span>
-                {ev.source === "hook" && <span className="src" title="Handled instantly by the VoiceOS transcript hook">⚡</span>}
+                {ev.source === "hook" && <span className="src" title="Handled instantly by VoiceOS">⚡</span>}
                 {ev.export && (
-                  <a href={mediaUrl(ev.export.url)} target="_blank" rel="noreferrer">open</a>
+                  <a href={mediaUrl(ev.export.url)} target="_blank" rel="noreferrer">play ▶</a>
                 )}
               </div>
             ))}
           </div>
           {!!state.exports?.length && (
             <div className="exports">
-              <div className="panel-title">Exports</div>
+              <div className="panel-title">🍿 Ready to post</div>
               {state.exports.slice(0, 4).map((x) => (
-                <a key={x.name} className="export-row" href={mediaUrl(x.url)} target="_blank" rel="noreferrer">
+                <a
+                  key={x.name}
+                  className="export-row"
+                  href={mediaUrl(x.url)}
+                  target="_blank"
+                  rel="noreferrer"
+                  onMouseEnter={(e) => confettiFrom(e.currentTarget, 12)}
+                >
                   🎬 {x.name} <span className="dim">{(x.bytes / 1e6).toFixed(1)} MB</span>
                 </a>
               ))}
             </div>
           )}
           <details className="cheats" open={events.length < 3}>
-            <summary className="panel-title">What to say</summary>
+            <summary className="panel-title">📣 What to say</summary>
             {CHEATSHEET.map(([say, what]) => (
               <div key={say} className="cheat">
                 <b>“{say}”</b>
@@ -226,19 +348,6 @@ export default function Editor() {
           </details>
         </aside>
       </main>
-    </div>
-  );
-}
-
-function Logo({ small }: { small?: boolean }) {
-  return (
-    <div className={`logo ${small ? "small" : ""}`}>
-      <span className="clap" aria-hidden>
-        <i />
-        <i />
-        <i />
-      </span>
-      Cut!
     </div>
   );
 }
@@ -260,8 +369,13 @@ function UploadScreen() {
   };
   return (
     <div className="center-screen upload">
-      <Logo />
-      <h1>Edit video by talking like a director.</h1>
+      <Link href="/" title="Back to the homepage">
+        <Logo size={44} dark />
+      </Link>
+      <h1>
+        Roll the <span className="scribble">raw take.</span>
+      </h1>
+      <p className="sub">Long, rambly, full of “um”s? Perfect. That’s what we’re here for.</p>
       <label
         className={`dropzone ${drag ? "drag" : ""}`}
         onDragOver={(e) => {
@@ -275,18 +389,45 @@ function UploadScreen() {
           void go(e.dataTransfer.files?.[0]);
         }}
       >
+        <span className="filmstrip top" />
         <input type="file" accept="video/*" hidden onChange={(e) => go(e.target.files?.[0])} />
+        <Mascot size={110} mood={drag ? "cheer" : pct !== null ? "talk" : "idle"} />
         {pct === null ? (
           <>
-            <b>Drop your raw clip</b>
-            <span className="dim">or click to choose · MP4 / MOV · 30–60 s works best</span>
+            <b>Drop your clip here</b>
+            <span className="dim">or click to choose · MP4 or MOV · 30–60 seconds is the sweet spot</span>
           </>
         ) : (
-          <b>Uploading… {pct}%</b>
+          <>
+            <b>{pct < 100 ? `Uploading… ${pct}%` : "Got it! Prepping the set…"}</b>
+            <div className="progress"><span style={{ width: `${pct}%` }} /></div>
+          </>
         )}
+        <span className="filmstrip bot" />
       </label>
+      <div className="upload-actions">
+        <button
+          className="btn btn-sun"
+          onClick={async (e) => {
+            setErr(null);
+            confettiFrom(e.currentTarget, 40);
+            try {
+              await loadSample();
+            } catch (x) {
+              setErr(x instanceof Error ? x.message : String(x));
+            }
+          }}
+        >
+          🎬 Try a sample clip
+        </button>
+        <Link href="/" className="btn btn-ghost">How does this work?</Link>
+      </div>
       {err && <p className="error-text">{err}</p>}
-      <p className="dim small">Then press play, hold <kbd>fn</kbd>, and say “Cut.” “Zoom here.” “Remove the dead air.”</p>
+      <div className="how-mini">
+        <span><b>1</b>Drop a clip</span>
+        <span><b>2</b>Say “Action”</span>
+        <span><b>3</b>Say “Cut.”</span>
+      </div>
     </div>
   );
 }
@@ -295,10 +436,10 @@ function Settings({ latency, onClose }: { latency: number; onClose: () => void }
   const [v, setV] = useState(latency);
   return (
     <div className="settings">
-      <div className="panel-title">Timing</div>
+      <div className="panel-title">⏱ Timing</div>
       <p className="dim small">
-        How far back “here” reaches when a command arrives through the agent. Instant commands (VoiceOS
-        transcript hook) use the length of what you said instead.
+        How far back “here” reaches when a command comes through the VoiceOS agent. Instant commands use the length of
+        what you said instead.
       </p>
       <input type="range" min={0} max={3000} step={50} value={v} onChange={(e) => setV(Number(e.target.value))} />
       <div className="row">

@@ -13,6 +13,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import subprocess
+import sys
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -257,6 +259,23 @@ def import_path(body: dict = Body(...)):
     threading.Thread(target=_process, args=(project,), daemon=True).start()
     push_event(f"Imported {path.name}. Processing…", "upload")
     return {"ok": True, "id": project.id}
+
+
+SAMPLE_CLIP = config.BACKEND_DIR.parent / "samples" / "demo.mp4"
+
+
+@app.post("/api/sample")
+def load_sample():
+    """One-click demo: load samples/demo.mp4, generating it first on macOS if needed."""
+    if not SAMPLE_CLIP.is_file():
+        script = config.BACKEND_DIR.parent / "scripts" / "make_sample.sh"
+        if sys.platform == "darwin" and script.is_file():
+            proc = subprocess.run(["/bin/bash", str(script)], capture_output=True, text=True, timeout=180)
+            if proc.returncode != 0 or not SAMPLE_CLIP.is_file():
+                raise HTTPException(500, "Couldn't generate the sample clip. Drop in your own video instead.")
+        else:
+            raise HTTPException(404, "No sample clip on this machine. Drop in your own video instead.")
+    return import_path({"path": str(SAMPLE_CLIP)})
 
 
 @app.get("/api/state")
