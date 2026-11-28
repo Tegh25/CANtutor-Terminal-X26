@@ -19,9 +19,9 @@
   },
   "runtime": {
     "kind": "local-mcp",
-    "command": "bun",
+    "command": "/bin/sh",
     "args": [
-      "server.ts"
+      "start.sh"
     ]
   },
   "permissions": [
