@@ -24,7 +24,7 @@ import { API_URL, BackendError, postQuietly, runCommand } from "./lib/backend.ts
 import { parseFastCommand } from "./lib/fastpath.ts";
 import { type Block, glanceResult, sanitizeCard } from "./lib/glance.ts";
 import { defineReminderActions, triggerReminder } from "./lib/reminders.ts";
-import { findEditor, health, openStudio, stopStudio, WEB_URL } from "./lib/studio.ts";
+import { findEditor, health, openStudio, stopStudio, studioPage, WEB_URL } from "./lib/studio.ts";
 
 interface ManifestTool {
   name: string;
@@ -99,11 +99,11 @@ async function runStartingIfNeeded(name: string, args: Record<string, unknown>) 
   }
 }
 
-/** Bring the editor to the front of the browser if no tab is connected to the backend. */
-async function showEditor(url?: string) {
+/** Bring the studio to the front of the browser if no tab is connected to the backend. */
+async function showEditor(origin?: string) {
   if (DRY_RUN_OPEN || process.env.CUT_OPEN_BROWSER === "0" || (await health())?.editor_connected) return;
-  const editor = url ?? (await findEditor()) ?? (await openStudio()).editor;
-  const [cmd, args] = openCommand(editor, false);
+  const editor = origin ?? (await findEditor()) ?? (await openStudio()).editor;
+  const [cmd, args] = openCommand(studioPage(editor), false);
   spawn(cmd, args, { detached: true, stdio: "ignore", windowsHide: true }).unref();
 }
 
@@ -121,22 +121,23 @@ async function studio(action: unknown) {
   }
   if (action === "status") {
     const [backend, editor] = DRY_RUN_OPEN ? [null, null] : await Promise.all([health(), findEditor()]);
-    const result = { backend: !!backend, editor, editor_connected: !!backend?.editor_connected };
+    const page = editor && studioPage(editor);
+    const result = { backend: !!backend, editor: page, editor_connected: !!backend?.editor_connected };
     return text({
       ...result,
       message: backend && editor ? "Cut! is running." : "Cut! isn't fully running. Say “open Cut”.",
-      ...card("Status", ["Backend", backend ? "running" : "off"], ["Editor", editor ?? "off"]),
+      ...card("Status", ["Backend", backend ? "running" : "off"], ["Editor", page ?? "off"]),
     });
   }
   const opened = DRY_RUN_OPEN ? { editor: WEB_URL, started: [] as string[] } : await openStudio();
   await showEditor(opened.editor);
   const message = opened.started.length ? `Started the ${opened.started.join(" and ")}.` : "Cut! is open.";
   return text({
-    editor: opened.editor,
+    editor: studioPage(opened.editor),
     started: opened.started,
     message,
     next: "Call list_videos or open_video to load footage.",
-    ...card("Open", ["Editor", opened.editor], ["Next", "“Show my videos”"]),
+    ...card("Open", ["Editor", studioPage(opened.editor)], ["Next", "“Show my videos”"]),
   });
 }
 

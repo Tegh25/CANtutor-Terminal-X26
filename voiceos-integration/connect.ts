@@ -9,7 +9,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { findEditor, health, projectDir } from "./lib/studio.ts";
+import { findEditor, health, projectDir, studioPage } from "./lib/studio.ts";
 import { validateManifest } from "./validate.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
@@ -34,7 +34,7 @@ const ffmpeg = ["ffmpeg", "/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"].s
 check(ffmpeg, "ffmpeg", "brew install ffmpeg");
 
 const [backend, editor] = await Promise.all([health(), findEditor()]);
-console.log(`\n  backend: ${backend ? "running" : "off"}   editor: ${editor ?? "off"}   (say “open Cut” to start them)`);
+console.log(`\n  backend: ${backend ? "running" : "off"}   editor: ${editor ? studioPage(editor) : "off"}   (say “open Cut” to start them)`);
 
 console.log(`
 Connect to VoiceOS

@@ -16,6 +16,9 @@ import { API_URL } from "./backend.ts";
 
 export const WEB_URL = (process.env.CUT_WEB_URL || "http://localhost:3000").replace(/\/+$/, "");
 
+/** The editor is the /studio page; the site root is the landing page. */
+export const studioPage = (origin: string) => `${new URL(origin).origin}/studio`;
+
 /** The repo checkout holding backend/ and web/. By default, the folder above this integration. */
 export function projectDir(): string {
   const set = process.env.CUT_PROJECT_DIR?.trim();
@@ -53,9 +56,9 @@ async function originAllowed(origin: string): Promise<boolean> {
   return res?.status !== 403;
 }
 
-async function isCutEditor(url: string, timeoutMs = 4_000): Promise<boolean> {
-  const res = await fetchQuietly(url, timeoutMs);
-  return !!res?.ok && (await res.text().catch(() => "")).includes("<title>Cut!");
+async function isCutEditor(origin: string, timeoutMs = 4_000): Promise<boolean> {
+  const res = await fetchQuietly(studioPage(origin), timeoutMs);
+  return !!res?.ok && (await res.text().catch(() => "")).includes("<title>Studio — Cut!");
 }
 
 function listening(port: number, host: string): Promise<boolean> {
@@ -75,7 +78,7 @@ async function portFree(port: number): Promise<boolean> {
   return !(await listening(port, "127.0.0.1")) && !(await listening(port, "::1"));
 }
 
-/** A running Cut! editor, skipping ports that some other app is using. */
+/** The origin of a running Cut! web app, skipping ports that some other app is using. */
 export async function findEditor(): Promise<string | null> {
   for (const port of webPorts()) {
     if (!(await portFree(port)) && (await isCutEditor(localUrl(port)))) return localUrl(port);

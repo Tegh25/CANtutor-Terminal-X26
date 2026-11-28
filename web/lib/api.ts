@@ -16,6 +16,19 @@ export async function uploadClip(file: File, onProgress?: (pct: number) => void)
   });
 }
 
+export async function loadSample(): Promise<void> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}/api/sample`, { method: "POST" });
+  } catch {
+    throw new Error(`Can't reach the Cut! backend at ${API_URL}.`);
+  }
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.detail || body.error || `Sample failed (${res.status})`);
+  }
+}
+
 export async function runCommand(name: string, args: Record<string, unknown> = {}) {
   const res = await fetch(`${API_URL}/api/cmd/${name}`, {
     method: "POST",

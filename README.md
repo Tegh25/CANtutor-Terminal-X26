@@ -20,7 +20,7 @@ voiceos-integration/ (MCP server, stdio)  ──HTTP──►  backend/ (FastAPI
 
 | Folder | What it is |
 |---|---|
-| [`web/`](web) | Next.js editor: preview player driven by the edit list (no re-render per edit), word-level transcript, timeline, director's log. Streams the playhead and what your mouse points at. |
+| [`web/`](web) | Next.js: the landing page (`/`) and the studio (`/studio`) — preview player driven by the edit list (no re-render per edit), word-level transcript, timeline, director's log, onboarding coach, type-instead command bar. Streams the playhead and what your mouse points at. |
 | [`backend/`](backend) | FastAPI: projects, edit list + undo/redo, transcription (Backboard → OpenAI → local faster-whisper → none), silence detection, semantic commands, style learning, ffmpeg export. |
 | [`voiceos-integration/`](voiceos-integration) | The VoiceOS integration folder: `voiceos.integration.json` manifest + MCP server (`bun server.ts`), hooks, fast intents, reminders, `verify.ts`, `validate.ts`. |
 | [`scripts/`](scripts) | `dev.sh` (start everything), `make_sample.sh` (generate a test clip with real speech using macOS `say`). |
@@ -37,16 +37,16 @@ cp backend/.env.example backend/.env
 scripts/dev.sh                                              # macOS / Linux
 powershell -ExecutionPolicy Bypass -File scripts\dev.ps1    # Windows
 
-# 3. Open the editor and drop in a clip (or generate one)
-open http://localhost:3000
-scripts/make_sample.sh   # → samples/demo.mp4
+# 3. Open the site, then the studio, and drop in a clip — or click "Try a sample clip"
+open http://localhost:3000          # landing page
+open http://localhost:3000/studio   # the editor
 ```
 
 **Connect VoiceOS:** Settings → Agent Mode → Integrations → **Install from folder** → pick `voiceos-integration/`. Approve the permissions (network to localhost, background, notify, transcript access). After editing the manifest or server, press **Reload** on the integration.
 
 Then: press play (or say **“Action”**), hold `fn`, and direct.
 
-> No VoiceOS handy? Open `http://localhost:3000/?dev=1` and type what you would say into the dev box.
+> No VoiceOS handy? Type what you would say into the studio's command bar (press `/` to focus it), or click a suggestion chip.
 
 ## What you can say
 
@@ -74,7 +74,7 @@ VoiceOS is the orchestrator: its agent can start the app, find footage, read the
 
 | You say | Tool | What happens |
 |---|---|---|
-| “Open Cut.” · “Shut Cut down.” | `studio` | Starts the backend and editor on this Mac and opens the browser (a busy port 3000 moves to 3100) |
+| “Open Cut.” · “Shut Cut down.” | `studio` | Starts the backend and web app on this Mac and opens the studio (a busy port 3000 moves to 3100) |
 | “Show my videos.” | `list_videos` | Numbered picker: Movies, Downloads, Desktop, `samples/`, iCloud Drive and other synced cloud folders |
 | “Open number two.” · “Open the interview clip.” | `open_video` | Loads it; reopening keeps earlier edits |
 | “Edit this link: …” | `open_url` | Downloads a direct, Dropbox or Google Drive link (confirmation card; no YouTube) |
@@ -91,6 +91,10 @@ VoiceOS is the orchestrator: its agent can start the app, find footage, read the
 **Settings** (VoiceOS → Configure): backend URL, project folder (only if the integration folder was moved), editor address. `CUT_LIBRARY_DIRS` in `backend/.env` replaces the folders that are searched. Logs for processes started by voice are in `~/.cut-studio/`.
 
 **Safety.** Voice can only open videos found in those folders. Links must be public http(s) addresses. Video names, and the open video's transcript, are shared with VoiceOS's agent.
+
+## Design
+
+Brand: **Cut!** — a pocket film crew for short-form creators. Cartoon "sticker" system (ink outlines, hard offset shadows, clapperboard yellow on warm paper), display type Bricolage Grotesque, body DM Sans. The mascot **Clappy** is a living clapperboard (`web/components/brand/Mascot.tsx`) that talks, thinks, cheers and snaps shut when you say "Cut." Celebrations (`web/lib/confetti.ts`, no dependencies): confetti on your first cut and big cleanups, fireworks on export. All motion respects `prefers-reduced-motion`.
 
 ## How the hard parts work
 

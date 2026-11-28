@@ -164,3 +164,20 @@ def test_non_videos_are_never_copied(client, tmp_path):
     pid = client.post("/api/upload", files={"file": ("bad.mp4", b"not a video")}).json()["id"]
     assert wait_ready(client)["project"]["status"] == "error"
     assert not (TMP / pid / "source.mp4").exists()
+
+
+def test_sample_endpoint_imports_the_demo_clip(client, clip, monkeypatch):
+    import main as app_main
+    monkeypatch.setattr(app_main, "SAMPLE_CLIP", clip)
+    r = client.post("/api/sample")
+    assert r.status_code == 200, r.text
+    st = wait_ready(client)
+    assert st["project"]["filename"] == clip.name
+
+
+def test_sample_endpoint_without_a_clip(client, tmp_path, monkeypatch):
+    import main as app_main
+    monkeypatch.setattr(app_main, "SAMPLE_CLIP", tmp_path / "missing.mp4")
+    monkeypatch.setattr(app_main.sys, "platform", "linux")  # don't try to generate one
+    r = client.post("/api/sample")
+    assert r.status_code == 404 and "own video" in r.json()["detail"]
