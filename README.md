@@ -42,7 +42,7 @@ open http://localhost:3000          # landing page
 open http://localhost:3000/studio   # the editor
 ```
 
-**Connect VoiceOS:** Settings → Agent Mode → Integrations → **Install from folder** → pick `voiceos-integration/`. Approve the permissions (network to localhost, background, notify, transcript access). After editing the manifest or server, press **Reload** on the integration.
+**Connect VoiceOS:** Apps → Custom → **Install from folder** → pick `voiceos-integration/`. Approve the permissions (network to localhost, background, notify, transcript access). After editing the manifest or server, press **Reload** on the integration.
 
 Then: press play (or say **“Action”**), hold `fn`, and direct.
 

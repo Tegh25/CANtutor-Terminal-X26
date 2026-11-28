@@ -382,7 +382,7 @@ scripts/make_sample.sh                 # optional: samples/demo.mp4 with real sp
 cd voiceos-integration && bun install && bun validate.ts && bun verify.ts
 ```
 
-**Connect to VoiceOS:** Settings → Agent Mode → Integrations → **Install from folder**, then pick `voiceos-integration/`. After edits, press **Reload** on the integration (it re-reads the manifest and restarts the server; tools update next turn).
+**Connect to VoiceOS:** Apps → Custom → **Install from folder**, then pick `voiceos-integration/`. After edits, press **Reload** on the integration (it re-reads the manifest and restarts the server; tools update next turn).
 
 **Without VoiceOS:** open `http://localhost:3000/?dev=1` and type what you would say.
 

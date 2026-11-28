@@ -38,7 +38,7 @@ console.log(`\n  backend: ${backend ? "running" : "off"}   editor: ${editor ? st
 
 console.log(`
 Connect to VoiceOS
-  1. Settings → Agent Mode → Integrations → Install from folder
+  1. Apps → Custom → Install from folder
   2. Pick ${here}
   3. Review the permissions, then say “Open Cut” and “Show my videos”
   If VoiceOS copies the folder elsewhere, set “Cut! project folder” in Configure to:

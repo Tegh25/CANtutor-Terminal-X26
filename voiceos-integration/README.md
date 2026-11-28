@@ -1,6 +1,6 @@
 # Cut! — VoiceOS integration
 
-Install: VoiceOS → Settings → Agent Mode → Integrations → **Install from folder** → this folder. Needs [Bun](https://bun.sh) and the Cut! backend running (`scripts/dev.sh` from the repo root).
+Install: VoiceOS → Apps → Custom → **Install from folder** → this folder. Needs [Bun](https://bun.sh) and the Cut! backend running (`scripts/dev.sh` from the repo root).
 
 ```bash
 bun install

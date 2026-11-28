@@ -21,6 +21,6 @@ trap cleanup EXIT INT TERM
 echo ""
 echo "  Cut! backend  http://localhost:8000"
 echo "  Cut! editor   http://localhost:3000   (add ?dev=1 to type commands without VoiceOS)"
-echo "  VoiceOS       Settings → Agent Mode → Integrations → Install from folder → voiceos-integration/"
+echo "  VoiceOS       Apps → Custom → Install from folder → voiceos-integration/"
 echo ""
 wait
