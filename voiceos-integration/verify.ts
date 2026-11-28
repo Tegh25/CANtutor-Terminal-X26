@@ -13,6 +13,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { z } from "zod";
@@ -78,7 +79,7 @@ manifestErrors.length ? manifestErrors.forEach((e) => fail(`manifest: ${e}`)) : 
 const transport = new StdioClientTransport({
   command: "bun",
   args: ["server.ts"],
-  cwd: new URL(".", import.meta.url).pathname,
+  cwd: fileURLToPath(new URL(".", import.meta.url)),
   env: { ...(process.env as Record<string, string>), CUT_API_URL: apiUrl, CUT_DRY_RUN_OPEN: "1" },
   stderr: "pipe",
 });

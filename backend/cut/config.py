@@ -41,3 +41,13 @@ CORS_ORIGINS = [
     for o in os.environ.get("CUT_CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000").split(",")
     if o.strip()
 ]
+
+# Host names the API answers to. Anything else is refused (blocks DNS rebinding).
+ALLOWED_HOSTS = [
+    h.strip().lower()
+    for h in os.environ.get("CUT_ALLOWED_HOSTS", "localhost,127.0.0.1,::1").split(",")
+    if h.strip()
+]
+
+# Only these can be uploaded or imported, so the API can't be used to copy other files.
+VIDEO_EXTENSIONS = {".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi", ".mpg", ".mpeg", ".mts", ".3gp"}

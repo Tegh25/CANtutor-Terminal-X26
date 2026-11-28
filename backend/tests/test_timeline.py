@@ -1,5 +1,5 @@
-from cut.timeline import (compute_plan, map_src_range, merge_ranges, out_to_src, sentences, snap_time,
-                          src_to_out, subtract_ranges)
+from cut.timeline import (compute_plan, map_src_range, merge_ranges, out_to_src, sentence_at, sentences,
+                          snap_time, src_to_out, subtract_ranges)
 
 WORDS = [
     {"text": "So", "start": 0.5, "end": 0.7},
@@ -87,3 +87,18 @@ def test_manual_caption_spans_map_to_output():
     ]))
     assert map_src_range(plan, 0.5, 2.5) == [[0.5, 1.5]]
     assert plan["captions"][0]["parts"][0]["text"] == "bro what"
+
+
+def test_boundary_between_pieces_maps_to_the_later_one():
+    plan = compute_plan(el([{"id": "a", "type": "cut", "start": 2, "end": 4}]))
+    assert out_to_src(plan, 2.0) == 4.0  # not 2.0, the end of the piece before the cut
+    assert out_to_src(plan, 1.9) == 1.9
+    assert out_to_src(plan, plan["out_duration"]) == 10.0
+
+
+def test_sentence_at_prefers_the_sentence_that_starts_there():
+    words = [{"text": "One.", "start": 0.0, "end": 1.0}, {"text": "Two.", "start": 1.1, "end": 2.0}]
+    assert sentence_at(words, 1.1)["text"] == "Two."
+    assert sentence_at(words, 0.9)["text"] == "One."
+    assert sentence_at(words, 1.02)["text"] == "One."
+    assert sentence_at(words, 5.0) is None

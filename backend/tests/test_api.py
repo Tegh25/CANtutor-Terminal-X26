@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 import pytest
+from starlette.websockets import WebSocketDisconnect
 
 TMP = Path(os.environ.setdefault("CUT_DATA_DIR", f"/tmp/cut-test-{os.getpid()}"))
 os.environ["CUT_TRANSCRIBER"] = "none"
@@ -42,7 +43,7 @@ def clip(tmp_path_factory) -> Path:
 
 @pytest.fixture(scope="module")
 def client():
-    with TestClient(main.app) as c:
+    with TestClient(main.app, base_url="http://localhost") as c:
         yield c
 
 
@@ -129,3 +130,37 @@ def test_style_observe_suggests_after_repeats(client):
                                                                {"tool": "set_caption_style", "status": "done"}]})
         assert r.json()["ok"]
     assert "remove_fillers" in r.json()["habits"]
+
+
+def test_other_websites_are_refused(client):
+    evil = {"origin": "https://evil.example"}
+    assert client.get("/api/state", headers=evil).status_code == 403
+    assert client.post("/api/upload", headers=evil, files={"file": ("a.mp4", b"x")}).status_code == 403
+    assert client.get("/api/state", headers={"origin": "null"}).status_code == 403
+    assert client.get("/api/state", headers={"host": "evil.example:8000"}).status_code == 403
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect("/ws", headers={"host": "localhost", **evil}):
+            pass
+
+
+def test_editor_origin_is_allowed(client):
+    ours = {"origin": "http://localhost:3000"}
+    r = client.get("/api/state", headers=ours)
+    assert r.status_code == 200 and r.headers["access-control-allow-origin"] == ours["origin"]
+    with client.websocket_connect("/ws", headers={"host": "localhost:8000", **ours}) as ws:
+        assert ws.receive_json()["type"] == "state"
+
+
+def test_non_videos_are_never_copied(client, tmp_path):
+    projects = lambda: set(TMP.glob("*/source.*"))  # noqa: E731
+    before = projects()
+    for name in ("secret.txt", "secret", "fake.mp4"):
+        (tmp_path / name).write_text("not a video")
+        assert client.post("/api/import", json={"path": str(tmp_path / name)}).status_code == 400, name
+    assert client.post("/api/upload", files={"file": ("a.txt", b"x")}).status_code == 400
+    assert projects() == before
+
+    # An upload that turns out not to be a video is deleted once probing fails.
+    pid = client.post("/api/upload", files={"file": ("bad.mp4", b"not a video")}).json()["id"]
+    assert wait_ready(client)["project"]["status"] == "error"
+    assert not (TMP / pid / "source.mp4").exists()

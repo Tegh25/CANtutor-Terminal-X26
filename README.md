@@ -102,6 +102,7 @@ cd web && npx tsc --noEmit && npx next build
 
 - The official `@voiceos/integration-sdk` package isn't on the public npm registry, so the server speaks the documented wire protocol directly (`_voiceos_glance` cards, `voiceos_hook_*` tools with `payload_json`, `voiceos/reminders/trigger` + `voiceos/reminders/action`). If you have the SDK CLI, also run `bunx @voiceos/integration-sdk validate voiceos.integration.json`.
 - The integration only listens for editing commands while a browser is frontmost (hook `apps` filter), and the manifest summary says so.
+- The backend only answers requests addressed to localhost, and from browsers only the editor on port 3000. Running the web app elsewhere? Set `CUT_CORS_ORIGINS` in `backend/.env`. Imports and uploads accept video files only.
 - Video stays on your machine; only extracted audio (transcription) and transcript text (semantic commands) leave it, and only to the provider you configure.
 
 Built for **Terminal X26** — *“Build a web app that integrates VoiceOS.”* MIT license.

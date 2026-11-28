@@ -97,14 +97,12 @@ def sentences(words: list[dict]) -> list[dict]:
 
 
 def sentence_at(words: list[dict], t: float) -> dict | None:
-    best, best_d = None, 1e9
-    for s in sentences(words):
-        if s["start"] - 0.25 <= t <= s["end"] + 0.25:
-            return s
-        d = min(abs(t - s["start"]), abs(t - s["end"]))
-        if d < best_d:
-            best, best_d = s, d
-    return best if best_d < 1.5 else None
+    """The sentence containing t, else the nearest one within 1.5 s. Ties go to the later sentence."""
+    def distance(s: dict) -> float:
+        return max(s["start"] - t, t - s["end"], 0.0)
+
+    best = min(sentences(words), key=lambda s: (distance(s), -s["start"]), default=None)
+    return best if best and distance(best) < 1.5 else None
 
 
 def word_at(words: list[dict], t: float) -> int | None:
@@ -232,9 +230,10 @@ def out_to_src(plan: dict, o: float) -> float | None:
     if not pieces:
         return None
     o = clamp(o, 0, plan["out_duration"])
+    # Where two pieces meet, take the later one: that is the frame the player shows after seeking there.
     for p in pieces:
-        if p["out_start"] - EPS <= o <= p["out_end"] + EPS:
-            return round(p["src_start"] + (o - p["out_start"]) * p["rate"], 3)
+        if o < p["out_end"] - EPS:
+            return round(p["src_start"] + max(0.0, o - p["out_start"]) * p["rate"], 3)
     return pieces[-1]["src_end"]
 
 
