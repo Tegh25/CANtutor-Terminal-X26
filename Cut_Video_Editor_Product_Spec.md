@@ -11,7 +11,7 @@ You press play on your raw video. When something should change, you just say it.
 - "Cut." The clip is cut right there.
 - "Zoom here." It zooms in at that moment.
 - "Remove the dead air and every 'um'." Done for the whole video.
-- "Make it vertical and send it to Priya." Exported and sent.
+- "Make it vertical and export for TikTok." Done.
 
 No timeline skills. No mouse. No keyboard. You watch, you talk, and the edit happens, the way a film director yells "cut!" and someone else does the work.
 
@@ -32,7 +32,7 @@ Cut! is a web app. **VoiceOS** is how you talk to it. You hold `fn`, speak, and 
 
 ## How it works (simple version)
 
-1. **Upload** a clip, or say "Find the clip from Saturday's gym session."
+1. **Upload** a clip in the Cut! web app.
 2. Cut! **transcribes** it, so every word knows its exact time.
 3. **Play** the video. Hold `fn` and speak commands as you watch.
 4. Each command becomes an **edit** in a simple list (cut, zoom, caption, slow-mo).
@@ -103,13 +103,10 @@ VoiceOS integrations can render UI in the notch:
 ### Layer 3: Pointing (cursor context)
 The VoiceOS docs don't say cursor position reaches custom tools. So **don't depend on it**: the Cut! web app tracks which transcript word, caption or clip your mouse is over and sends it to the backend, and "this" resolves from that.
 
-### Layer 4: The whole creator workflow (Agent Mode + native integrations)
-Cut! doesn't rebuild what VoiceOS already does:
-Agent Mode can chain our tools with VoiceOS's own native integrations *(which ones are installed in our build is unconfirmed; the integration docs don't list them. Demo with whatever is available and keep a fallback)*:
-- **Find footage:** "Find the clip from Saturday." VoiceOS searches your files, then `import_clip` loads it.
-- **Pull assets:** "Use the B-roll Sam sent on WhatsApp," "Use my Notion script for captions."
-- **Share:** "Send it to Priya on iMessage for feedback."
-- **Schedule/notify:** our own `triggerReminder` (with `notify` permission) pings you when a background export finishes, with an "Open file" button.
+### Layer 4: Export + notify (no third-party chat apps)
+Out of scope for this hackathon: WhatsApp, iMessage, Notion, and other native chat/file integrations. The finish line is Cut!'s own `export` tool.
+- **Export:** "Export for TikTok" runs as a VoiceOS background tool and renders the final file.
+- **Notify:** `triggerReminder` (with `notify` permission) pings you when the export finishes, with an "Open file" button.
 
 ### Layer 5: Learning your style (hooks + Backboard memory)
 VoiceOS exposes no "dictation history" API. Instead, Cut! declares a `turnComplete` hook (needs the `transcript` permission, scope `agent`) that receives each finished turn's transcript, response and tools used. The backend stores the command text and asks Backboard (memory `Auto`, one `assistant_id` per user) to spot repeats. Cut! then offers to save them:
@@ -136,10 +133,12 @@ flowchart LR
     B --> T[Backboard.io messages API: transcription + GPT for semantic commands]
     B --> R[Render worker: ffmpeg]
     R -->|preview / export| W
-    V -->|native integrations| X[Files, WhatsApp, iMessage, Notion, Reminders]
+    V -->|background + notify| N[Export done reminder in VoiceOS]
 ```
 
 **The key loop:** you speak → VoiceOS calls a Cut! tool → the backend updates the edit list → the web app re-renders the preview → you see the change.
+
+**Two audio paths (not the same job):** VoiceOS handles *command* voice (`fn` → Agent Mode → MCP tools). Backboard STT handles *footage* transcription (word timestamps for snap-to-word, fillers, captions) plus the GPT calls for semantic commands and style memory.
 
 ---
 
@@ -150,13 +149,13 @@ flowchart LR
 | Web app | Next.js + React, video player, transcript panel, timeline |
 | Realtime sync | Supabase Realtime or Convex (playhead + edit list) |
 | Backend | Python FastAPI (or Next.js API routes) |
-| Transcription | Backboard.io `POST /threads/messages` with `audio_file` + `voice.stt` (`whisper-1`, `response_format: "verbose_json"`, word timestamps). Extract audio with ffmpeg first (upload size limits). **Verify word timestamps come back in `voice_records.stt.provider_output` in the first hour**; fallback is ElevenLabs `scribe_v2` with `timestamps_granularity: "word"`, also via Backboard |
+| Transcription (footage only) | Backboard.io `POST /threads/messages` with `audio_file` + `voice.stt` (`whisper-1`, `response_format: "verbose_json"`, word timestamps). Not used for live commands — those are VoiceOS. Extract audio with ffmpeg first (upload size limits). **Verify word timestamps come back in `voice_records.stt.provider_output` in the first hour**; fallback is ElevenLabs `scribe_v2` with `timestamps_granularity: "word"`, also via Backboard |
 | Silence detection | ffmpeg `silencedetect` filter |
 | Rendering | ffmpeg: `trim`/`concat` for cuts, `crop`+`scale` for zooms, `setpts`/`atempo` for slow-mo, ASS subtitles for captions |
 | Language understanding | GPT model via the Backboard.io messages API (see below) for semantic commands ("make the price part the hook") |
 | VoiceOS integration | Integration folder: `voiceos.integration.json` manifest + MCP server (`local-mcp`, stdio; Python `mcp` SDK or the TypeScript SDK), installed with **Install from folder** |
 
-### Backboard.io messages API (replaces `OPENAI_API_KEY`)
+### Backboard.io messages API
 
 All LLM and transcription calls go through one endpoint and one key. Base URL `https://app.backboard.io/api`, header `X-API-Key: $BACKBOARD_API_KEY`.
 
@@ -248,7 +247,6 @@ Keep the snapping window and measured-latency offset as the safety net either wa
 | `reframe` | `aspect`: `"9:16"` \| `"1:1"` \| `"16:9"` | Change aspect ratio |
 | `apply_style` | `name` | Run a saved style ("my usual") |
 | `save_style` | `name` | Save your repeated commands as a style |
-| `import_clip` | `path` | Load footage found by VoiceOS |
 | `undo` / `redo` | — | Step through edit-list history |
 | `export` | `platform`: `"tiktok"` \| `"reels"` \| `"shorts"` \| `"youtube"` | Final render |
 
@@ -256,7 +254,7 @@ Keep the snapping window and measured-latency offset as the safety net either wa
 
 - **Descriptions are routing rules.** Write "what it does + Use when the user says ...". A vague description makes the tool invisible to the agent.
 - **Return data and a card.** The model narrates from the JSON; the user sees the glance card (1-3 blocks). Never put information only in the card.
-- **Confirmations:** VoiceOS wants a `confirmation` card on tools that *act*, shown before your code runs. Rapid-fire editing can't stop for a card on every "cut". So `cut_here`, `zoom_here`, etc. are **non-destructive and undoable** and declare **no** confirmation. Only `export`, `import_clip` and bulk rewrites (`remove_fillers`, `make_hook`) get one.
+- **Confirmations:** VoiceOS wants a `confirmation` card on tools that *act*, shown before your code runs. Rapid-fire editing can't stop for a card on every "cut". So all moment tools (`cut_here`, `delete_here`, `zoom_here`, etc.) are **undoable** and declare **no** confirmation — including deletes. Only `export` and bulk rewrites (`remove_fillers`, `make_hook`) get one.
 - **Long tools:** anything over ~20 s (`export`) uses `execution.mode: "background"` plus the `background` permission. VoiceOS shows progress in the side notch and a card when done. Sync tools should return well under 30 s (use ~8 s timeouts on backend calls).
 - **Throw on failure** with an actionable message. Never claim success.
 - **Permissions:** declare `network` with the backend domain, and `notify` for "export finished" reminders.
@@ -403,7 +401,7 @@ The VoiceOS integration only needs `CUT_API_URL`. Declare it as a manifest `pref
 4. **Directing (0:25):** rapid-fire while playing: "Cut." "Zoom here." "Slow-mo this."
 5. **Point and speak (0:40):** point at a sentence in the transcript and say "Make this the hook." It reorders.
 6. **Style (0:50):** "TikTok captions, yellow on punchlines." Captions pop in.
-7. **Workflow (1:00):** "Make it vertical, export, and send it to Priya on iMessage."
+7. **Export (1:00):** "Make it vertical. Export for TikTok." VoiceOS shows a confirmation, then a done reminder.
 8. **Payoff (1:15):** before/after side by side, with a timer: *edited in 1:52*.
 9. **Close (1:25):** "Everything you just watched was cut with Cut!."
 
@@ -415,7 +413,7 @@ The VoiceOS integration only needs `CUT_API_URL`. Declare it as a manifest `pref
 |---|---|---|---|---|
 | Skill needed | High | Medium | Medium | **None: just talk** |
 | Edits tied to the moment you're watching | Via shortcuts | Via taps | Via text selection | **Via voice, in real time** |
-| Finds footage, shares, schedules | No | Partly | No | **Yes, through VoiceOS** |
+| Voice directing while you watch | No | No | No | **Yes, through VoiceOS** |
 | Learns your style | Presets | Templates | Templates | **From what you actually say** |
 
 ---
@@ -425,7 +423,7 @@ The VoiceOS integration only needs `CUT_API_URL`. Declare it as a manifest `pref
 | Priority | Scope |
 |---|---|
 | **Must have** | Upload + transcription · "here" tools with transcript snapping · remove fillers · captions · export · live preview |
-| **Makes it deep** | Point-and-speak on the transcript · confirmation card for deletes · glance-block stats · "find the clip" + "send to Priya" |
+| **Makes it deep** | Point-and-speak on the transcript · glance-block stats · export confirmation + done reminder |
 | **Wow finish** | "Do my usual" style learning |
 | **Stretch** | Edit-while-filming markers · auto-reframe that follows your face · publish as a VoiceOS app |
 
@@ -444,9 +442,7 @@ Confirmed by the [VoiceOS integration docs](https://docs.voiceos.com/integration
 - Is **cursor position** passed into custom tool calls, or only to the agent? (Not in the docs. Hooks receive `frontmostApp`, not a cursor.)
 - Is there a **Windows** build with integrations? The docs only describe the **Mac notch**.
 - Does the `transcript` hook include **timing** (when speech started)? If not, we measure latency ourselves.
-- Which **first-party integrations** (Files, iMessage, WhatsApp, Notion, Reminders) are in our build? The integration docs don't list them.
-
-Cut! works without any of these. The web app's own playhead and hover tracking cover the core experience.
+Cut! works without any of these. The web app's own playhead and hover tracking cover the core experience. Out of scope: chaining into WhatsApp / iMessage / Notion / Files.
 
 ---
 
