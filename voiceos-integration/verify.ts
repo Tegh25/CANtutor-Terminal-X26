@@ -38,7 +38,8 @@ const exportPath = join(exportDir, "tiktok-test.mp4");
 writeFileSync(exportPath, "not really a video");
 
 function mockCard(tool: string): any[] {
-  const types: string[] = preview.tools[tool]?.expectedGlanceBlocks ?? ["header"];
+  const count: number = preview.tools[tool]?.expectedGlanceBlocks ?? 1;
+  const types = ["header", "keyValue", "stats"].slice(0, Math.max(1, Math.min(3, count)));
   return types.map((t) => {
     if (t === "header") return { type: "header", title: "Cut!", icon: "bolt", trailing: tool.replace(/_/g, " ") };
     if (t === "keyValue") return { type: "keyValue", pairs: [["At", "0:12.4"], ["Snapped to", "gap"]] };
