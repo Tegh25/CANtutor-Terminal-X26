@@ -147,13 +147,13 @@ flowchart LR
 | Part | Choice |
 |---|---|
 | Web app | Next.js + React, video player, transcript panel, timeline |
-| Realtime sync | Supabase Realtime or Convex (playhead + edit list) |
-| Backend | Python FastAPI (or Next.js API routes) |
+| Realtime sync | WebSocket on the FastAPI backend (`/ws`): playhead + pointer in, state + events out. No database needed; projects live on disk. |
+| Backend | Python FastAPI |
 | Transcription (footage only) | Backboard.io `POST /threads/messages` with `audio_file` + `voice.stt` (`whisper-1`, `response_format: "verbose_json"`, word timestamps). Not used for live commands — those are VoiceOS. Extract audio with ffmpeg first (upload size limits). **Verify word timestamps come back in `voice_records.stt.provider_output` in the first hour**; fallback is ElevenLabs `scribe_v2` with `timestamps_granularity: "word"`, also via Backboard |
 | Silence detection | ffmpeg `silencedetect` filter |
 | Rendering | ffmpeg: `trim`/`concat` for cuts, `crop`+`scale` for zooms, `setpts`/`atempo` for slow-mo, ASS subtitles for captions |
 | Language understanding | GPT model via the Backboard.io messages API (see below) for semantic commands ("make the price part the hook") |
-| VoiceOS integration | Integration folder: `voiceos.integration.json` manifest + MCP server (`local-mcp`, stdio; Python `mcp` SDK or the TypeScript SDK), installed with **Install from folder** |
+| VoiceOS integration | Integration folder: `voiceos.integration.json` manifest + TypeScript MCP server (`local-mcp`, stdio, run with Bun), installed with **Install from folder** |
 
 ### Backboard.io messages API
 
@@ -191,7 +191,7 @@ def ask(content: str, system_prompt: str, thread_id: str | None = None) -> dict:
 
 ## Core data model: the edit list
 
-Every command changes one JSON document. Rendering is a pure function of this list, which makes undo trivial.
+Every command changes one JSON document, stored in **source** time. Rendering is a pure function of this list, which makes undo trivial: the backend compiles it into a *plan* (ordered source pieces with rate + zoom, and caption events in output time) that drives both the live browser preview and the ffmpeg export. `split` is what “Cut.” adds; `cut` ranges are removals.
 
 ```json
 {
@@ -200,6 +200,7 @@ Every command changes one JSON document. Rendering is a pure function of this li
   "aspect": "9:16",
   "captionStyle": { "preset": "pop", "color": "#FFFFFF", "highlight": "#FFD400" },
   "edits": [
+    { "type": "split",   "at": 9.7 },
     { "type": "cut",     "start": 3.2,  "end": 5.9,  "reason": "dead air" },
     { "type": "zoom",    "at": 18.4,    "duration": 1.2, "scale": 1.3 },
     { "type": "slowmo",  "start": 40.1, "end": 42.0, "rate": 0.5 },
@@ -217,7 +218,7 @@ There's about a 1-second gap between when you say "cut" and when the tool runs. 
 
 **Fix: snap to the transcript.**
 1. The web player streams its current time to the backend about 10 times per second.
-2. When a "here" tool runs, Cut! takes the playhead time from when you started speaking (current time minus measured latency).
+2. When a "here" tool runs, Cut! takes the playhead time from when you started speaking: current time minus the spoken command's `audioDurationMs` + ~350 ms on the hook path, or minus a configurable latency (default 1200 ms) on the agent path. Paused? The frame on screen is "here".
 3. It **snaps** that time to the nearest word boundary or pause within ±0.6 s.
 
 Result: cuts land cleanly between words, every time.
@@ -226,7 +227,7 @@ Result: cuts land cleanly between words, every time.
 - **Fast intents** for the short "here" commands ("Cut", "Zoom here", "Slow-mo this", "Mark this") skip the full agent loop (selection budget 600 ms).
 - A **`transcript` hook** (500 ms budget, fails open) can recognise a "here" command, call the backend directly and return `decision: "handled"`, so the agent never runs. This needs the `transcript` permission and shows a callout at install, so the manifest summary must say Cut! listens for editing commands.
 
-Keep the snapping window and measured-latency offset as the safety net either way.
+Keep the snapping window and measured-latency offset as the safety net either way, plus **"Earlier" / "Later"** to nudge the last edit by 0.3 s.
 
 ---
 
@@ -247,6 +248,11 @@ Keep the snapping window and measured-latency offset as the safety net either wa
 | `reframe` | `aspect`: `"9:16"` \| `"1:1"` \| `"16:9"` | Change aspect ratio |
 | `apply_style` | `name` | Run a saved style ("my usual") |
 | `save_style` | `name` | Save your repeated commands as a style |
+| `speed_clip` | `rate?` | Speed up the clip you point at ("Speed this up") |
+| `edit_caption` | `size?`, `color?`, `text?` | Change the caption you point at ("Bigger", "Make this red") |
+| `nudge_last` | `direction`, `seconds?` | Move the last edit earlier/later |
+| `playback` | `action`, `seconds?` | Play / pause / restart / skip, so the session is hands-free |
+| `status` | — | Length before/after, edit count, current frame (widget) |
 | `undo` / `redo` | — | Step through edit-list history |
 | `export` | `platform`: `"tiktok"` \| `"reels"` \| `"shorts"` \| `"youtube"` | Final render |
 
@@ -259,7 +265,7 @@ Keep the snapping window and measured-latency offset as the safety net either wa
 - **Throw on failure** with an actionable message. Never claim success.
 - **Permissions:** declare `network` with the backend domain, and `notify` for "export finished" reminders.
 
-Example server (Python MCP SDK, stdio). The manifest is in [`voiceos.integration.json`](#voiceos-manifest).
+Illustrative server sketch (Python MCP SDK, stdio). The shipped server is TypeScript: [`voiceos-integration/server.ts`](voiceos-integration/server.ts) serves `tools/list` straight from the manifest and forwards each call to the backend. The manifest is in [`voiceos.integration.json`](#voiceos-manifest).
 
 ```python
 import json, os
@@ -293,7 +299,7 @@ if __name__ == "__main__":
 
 ### VoiceOS manifest
 
-`voiceos.integration.json` (excerpt):
+`voiceos.integration.json` (excerpt; full file: [`voiceos-integration/voiceos.integration.json`](voiceos-integration/voiceos.integration.json)):
 
 ```json
 {
@@ -303,14 +309,16 @@ if __name__ == "__main__":
   "name": "Cut!",
   "summary": "Edit video by voice: cut, zoom, caption and export while it plays.",
   "publisher": { "id": "pub_cut", "name": "Cut! team" },
-  "runtime": { "kind": "local-mcp", "command": "python", "args": ["server.py"] },
+  "runtime": { "kind": "local-mcp", "command": "bun", "args": ["server.ts"] },
   "permissions": [
-    { "kind": "network", "domains": ["your-cut-backend.example.com"] },
+    { "kind": "network", "domains": ["localhost", "127.0.0.1"] },
     { "kind": "background" },
-    { "kind": "notify" }
+    { "kind": "notify" },
+    { "kind": "transcript", "scope": "agent" }
   ],
+  "hooks": { "transcript": { "apps": ["com.google.Chrome", "com.apple.Safari", "company.thebrowser.Browser"] }, "turnComplete": {} },
   "preferences": [
-    { "name": "CUT_API_URL", "title": "Cut! backend URL", "type": "text", "required": true }
+    { "name": "CUT_API_URL", "title": "Cut! backend URL", "type": "text", "default": "http://localhost:8000" }
   ],
   "asr": { "vocabulary": ["Cut", "zoom here", "slow-mo", "dead air", "B-roll", "TikTok"] },
   "tools": [
@@ -335,7 +343,9 @@ if __name__ == "__main__":
         "root": {
           "type": "card",
           "title": "Export video",
-          "children": [{ "type": "textField", "bind": "{{platform}}", "label": "Platform" }],
+          "children": [{ "type": "select", "bind": "{{platform}}", "label": "Platform", "required": true,
+            "options": [{ "label": "TikTok (9:16)", "value": "tiktok" }, { "label": "Instagram Reels (9:16)", "value": "reels" },
+                        { "label": "YouTube Shorts (9:16)", "value": "shorts" }, { "label": "YouTube", "value": "youtube" }] }],
           "footer": [{ "type": "actions", "items": [
             { "label": "Cancel", "role": "cancel" },
             { "label": "Export", "role": "confirm", "color": "accent" }
@@ -362,34 +372,31 @@ if __name__ == "__main__":
 
 ## Getting started
 
-> These steps reflect the planned setup. Update them as the code lands.
+See [README.md](README.md) for the full guide.
 
 ```bash
-# 1. Web app
-cd web && npm install && npm run dev
+cp backend/.env.example backend/.env   # BACKBOARD_API_KEY etc. (all optional)
+scripts/dev.sh                         # backend :8000 + web :3000
+scripts/make_sample.sh                 # optional: samples/demo.mp4 with real speech, ums and pauses
 
-# 2. Backend + render worker (needs ffmpeg on PATH)
-cd backend && pip install -r requirements.txt && uvicorn main:app --reload
-
-# 3. VoiceOS integration (manifest + MCP server)
-cd voiceos-integration && pip install mcp requests
-bunx @voiceos/integration-sdk validate voiceos.integration.json
+cd voiceos-integration && bun install && bun validate.ts && bun verify.ts
 ```
 
 **Connect to VoiceOS:** Settings → Agent Mode → Integrations → **Install from folder**, then pick `voiceos-integration/`. After edits, press **Reload** on the integration (it re-reads the manifest and restarts the server; tools update next turn).
 
-**Environment variables**
+**Without VoiceOS:** open `http://localhost:3000/?dev=1` and type what you would say.
 
-Backend `.env`:
+**Environment variables** (`backend/.env`):
 
 ```
-BACKBOARD_API_KEY=...         # Backboard.io: transcription + semantic commands
+BACKBOARD_API_KEY=...         # Backboard.io: transcription + semantic commands + style memory
 BACKBOARD_MODEL=gpt-4o-mini   # any GPT model Backboard offers (llm_provider=openai)
-SUPABASE_URL=...              # or CONVEX_URL
-SUPABASE_KEY=...
+OPENAI_API_KEY=...            # optional direct fallback
+CUT_TRANSCRIBER=auto          # auto | backboard | openai | local | none
+CUT_LATENCY_MS=1200           # agent-path "here" offset
 ```
 
-The VoiceOS integration only needs `CUT_API_URL`. Declare it as a manifest `preference` and VoiceOS injects it as an env var. Never put keys in the integration folder.
+Transcription falls back to local faster-whisper (`pip install -r backend/requirements-local.txt`) and then to no transcript (cuts snap to pauses). The VoiceOS integration only needs `CUT_API_URL`, declared as a manifest `preference` that VoiceOS injects as an env var. Never put keys in the integration folder.
 
 ---
 

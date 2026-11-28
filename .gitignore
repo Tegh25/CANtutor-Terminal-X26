@@ -1,0 +1,15 @@
+# dependencies / builds
+node_modules/
+.next/
+*.tsbuildinfo
+backend/.venv/
+__pycache__/
+.pytest_cache/
+
+# local data, secrets, generated media
+backend/data/
+.env
+.env.local
+samples/*.mp4
+*.log
+.DS_Store

@@ -1,0 +1,193 @@
+{
+  "schemaVersion": 1,
+  "description": "Development-only sample inputs used by bun verify.ts and the VoiceOS Integration Studio preview.",
+  "tools": {
+    "cut_here": {
+      "args": {},
+      "expectedGlanceBlocks": [
+        "header",
+        "keyValue"
+      ]
+    },
+    "delete_here": {
+      "args": {
+        "scope": "sentence"
+      },
+      "expectedGlanceBlocks": [
+        "header",
+        "keyValue",
+        "stats"
+      ]
+    },
+    "zoom_here": {
+      "args": {
+        "scale": 1.3
+      },
+      "expectedGlanceBlocks": [
+        "header",
+        "keyValue"
+      ]
+    },
+    "slowmo_here": {
+      "args": {
+        "rate": 0.5
+      },
+      "expectedGlanceBlocks": [
+        "header",
+        "keyValue"
+      ]
+    },
+    "speed_clip": {
+      "args": {
+        "rate": 2
+      },
+      "expectedGlanceBlocks": [
+        "header",
+        "keyValue",
+        "stats"
+      ]
+    },
+    "caption_here": {
+      "args": {
+        "text": "bro what"
+      },
+      "expectedGlanceBlocks": [
+        "header",
+        "keyValue"
+      ]
+    },
+    "edit_caption": {
+      "args": {
+        "size": "bigger"
+      },
+      "expectedGlanceBlocks": [
+        "header",
+        "keyValue"
+      ]
+    },
+    "mark_here": {
+      "args": {
+        "label": "bad take"
+      },
+      "expectedGlanceBlocks": [
+        "header",
+        "keyValue"
+      ]
+    },
+    "nudge_last": {
+      "args": {
+        "direction": "earlier"
+      },
+      "expectedGlanceBlocks": [
+        "header",
+        "keyValue"
+      ]
+    },
+    "remove_fillers": {
+      "args": {
+        "include_silence": true
+      },
+      "expectedGlanceBlocks": [
+        "header",
+        "stats"
+      ]
+    },
+    "find": {
+      "args": {
+        "query": "the price"
+      },
+      "expectedGlanceBlocks": [
+        "header",
+        "keyValue"
+      ]
+    },
+    "make_hook": {
+      "args": {
+        "query": "the price"
+      },
+      "expectedGlanceBlocks": [
+        "header",
+        "keyValue"
+      ]
+    },
+    "set_caption_style": {
+      "args": {
+        "preset": "tiktok",
+        "highlight": "yellow",
+        "punchlines": true
+      },
+      "expectedGlanceBlocks": [
+        "header",
+        "keyValue"
+      ]
+    },
+    "reframe": {
+      "args": {
+        "aspect": "9:16"
+      },
+      "expectedGlanceBlocks": [
+        "header",
+        "keyValue"
+      ]
+    },
+    "apply_style": {
+      "args": {
+        "name": "usual"
+      },
+      "expectedGlanceBlocks": [
+        "header",
+        "keyValue",
+        "stats"
+      ]
+    },
+    "save_style": {
+      "args": {
+        "name": "usual"
+      },
+      "expectedGlanceBlocks": [
+        "header",
+        "keyValue"
+      ]
+    },
+    "undo": {
+      "args": {},
+      "expectedGlanceBlocks": [
+        "header",
+        "keyValue",
+        "stats"
+      ]
+    },
+    "redo": {
+      "args": {},
+      "expectedGlanceBlocks": [
+        "header",
+        "keyValue",
+        "stats"
+      ]
+    },
+    "status": {
+      "args": {},
+      "expectedGlanceBlocks": [
+        "header",
+        "stats"
+      ]
+    },
+    "export": {
+      "args": {
+        "platform": "tiktok"
+      },
+      "expectedGlanceBlocks": [
+        "header",
+        "keyValue"
+      ]
+    },
+    "playback": {
+      "args": {
+        "action": "play"
+      },
+      "expectedGlanceBlocks": [
+        "header"
+      ]
+    }
+  }
+}
