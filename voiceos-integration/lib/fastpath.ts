@@ -52,6 +52,24 @@ export function normalize(transcript: string): string {
     .trim();
 }
 
+const BROWSER = /chrome|chromium|safari|firefox|msedge|microsoft edge|edgemac|\bedge\b|brave|opera|vivaldi|browser|zen/;
+
+/**
+ * Is a web browser the frontmost app? The manifest can't say: its `apps` filter
+ * takes macOS bundle ids, which never match on Windows (apps there are reported
+ * as e.g. "brave" / "chrome.exe"). So the hook listens everywhere and decides
+ * here. If VoiceOS doesn't say what's in front, let the command through; the
+ * backend only acts when an editor tab is actually connected.
+ */
+export function isBrowserInFront(frontmostApp: unknown): boolean {
+  if (!frontmostApp || typeof frontmostApp !== "object") return true;
+  const text = Object.values(frontmostApp as Record<string, unknown>)
+    .filter((v): v is string => typeof v === "string")
+    .join(" ")
+    .toLowerCase();
+  return text.trim() === "" || BROWSER.test(text);
+}
+
 export function parseFastCommand(transcript: string): FastCommand | null {
   const text = normalize(transcript);
   if (!text || text.split(" ").length > 14) return null;

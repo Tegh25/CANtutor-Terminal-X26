@@ -146,6 +146,16 @@ cut.decision === "handled" ? ok(`transcript hook handled "Cut." → ${cut.respon
 if (!live) {
   calls.includes("cut_here:hook") ? ok("hook path called the backend directly") : fail("hook path did not call the backend");
 }
+const winCut = await hook("voiceos_hook_transcript", {
+  hookApiVersion: 1, event: "transcript", transcript: "Cut.", source: "voice", audioDurationMs: 640,
+  frontmostApp: { name: "brave" }, // how Windows names a browser
+});
+winCut.decision === "handled" ? ok("transcript hook handles a Windows browser (brave)") : fail(`Windows hook: ${JSON.stringify(winCut)}`);
+const inEditor = await hook("voiceos_hook_transcript", {
+  hookApiVersion: 1, event: "transcript", transcript: "Undo", source: "voice", audioDurationMs: 500,
+  frontmostApp: { name: "Code.exe" },
+});
+!inEditor.decision ? ok("transcript hook leaves other apps alone") : fail(`hook hijacked a non-browser: ${JSON.stringify(inEditor)}`);
 const other = await hook("voiceos_hook_transcript", {
   hookApiVersion: 1, event: "transcript", transcript: "What's the weather in Toronto?", source: "voice",
 });

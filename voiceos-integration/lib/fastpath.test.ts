@@ -1,5 +1,27 @@
 import { describe, expect, test } from "bun:test";
-import { parseFastCommand } from "./fastpath.ts";
+import { isBrowserInFront, parseFastCommand } from "./fastpath.ts";
+
+describe("browser in front (works on macOS and Windows)", () => {
+  test.each([
+    [{ bundleId: "com.google.Chrome", name: "Google Chrome" }],
+    [{ bundleId: "com.brave.Browser" }],
+    [{ bundleId: "company.thebrowser.Browser", name: "Arc" }],
+    [{ name: "brave" }],
+    [{ name: "chrome.exe" }],
+    [{ name: "msedge.exe" }],
+    [{ name: "Microsoft Edge" }],
+    [{ name: "firefox" }],
+    [undefined],
+    [{}],
+  ])("%j → yes", (app) => expect(isBrowserInFront(app)).toBe(true));
+
+  test.each([
+    [{ bundleId: "com.microsoft.VSCode", name: "Visual Studio Code" }],
+    [{ name: "Cursor" }],
+    [{ name: "WINWORD.EXE" }],
+    [{ name: "explorer.exe" }],
+  ])("%j → no", (app) => expect(isBrowserInFront(app)).toBe(false));
+});
 
 describe("transcript fast path", () => {
   const cases: Array<[string, string | null, Record<string, unknown>?]> = [

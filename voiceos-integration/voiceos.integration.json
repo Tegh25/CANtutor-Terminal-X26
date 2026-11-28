@@ -4,7 +4,7 @@
   "version": "0.2.0",
   "name": "Cut!",
   "summary": "Run a video editor by voice: open footage, point, cut, caption and export. Listens for short editing commands.",
-  "description": "Direct your video like a film director. Say **Open Cut**, **Show my videos**, **Open number two**, then **Cut**, **Zoom here**, **Select sentence three**, **Delete this**, **Edit it for me** or **Export for TikTok**. It starts the editor on this Mac, and can list video files in your Movies, Downloads, Desktop and synced cloud folders and read the open video's transcript. Cut! listens to your Agent Mode transcript only for editing commands while a browser is in front, and uses finished turns to learn your editing style.",
+  "description": "Direct your video like a film director. Say **Open Cut**, **Show my videos**, **Open number two**, then **Cut**, **Zoom here**, **Select sentence three**, **Delete this**, **Edit it for me** or **Export for TikTok**. It starts the editor on this computer, and can list video files in your Movies, Downloads, Desktop and synced cloud folders and read the open video's transcript. Cut! listens to your Agent Mode transcript only for editing commands while a browser is in front, and uses finished turns to learn your editing style.",
   "icon": "icon.svg",
   "homepage": "https://github.com/Tegh25/CANtutor-Terminal-X26",
   "repository": "https://github.com/Tegh25/CANtutor-Terminal-X26",
@@ -12,6 +12,10 @@
     "video",
     "creator",
     "editing"
+  ],
+  "supportedPlatforms": [
+    "darwin",
+    "win32"
   ],
   "publisher": {
     "id": "pub_cantutor",
@@ -44,23 +48,14 @@
     }
   ],
   "hooks": {
-    "transcript": {
-      "apps": [
-        "com.google.Chrome",
-        "com.apple.Safari",
-        "company.thebrowser.Browser",
-        "org.mozilla.firefox",
-        "com.microsoft.edgemac",
-        "com.brave.Browser"
-      ]
-    },
+    "transcript": {},
     "turnComplete": {}
   },
   "preferences": [
     {
       "name": "CUT_API_URL",
       "title": "Cut! backend URL",
-      "description": "Where the Cut! backend runs. Start it with scripts/dev.sh; the default works on the same Mac.",
+      "description": "Where the Cut! backend runs. Start it with scripts/dev.sh; the default works on the same computer.",
       "type": "text",
       "default": "http://localhost:8000",
       "placeholder": "http://localhost:8000"

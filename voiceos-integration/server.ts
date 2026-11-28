@@ -21,7 +21,7 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { API_URL, BackendError, postQuietly, runCommand } from "./lib/backend.ts";
-import { parseFastCommand } from "./lib/fastpath.ts";
+import { isBrowserInFront, parseFastCommand } from "./lib/fastpath.ts";
 import { type Block, glanceResult, sanitizeCard } from "./lib/glance.ts";
 import { defineReminderActions, triggerReminder } from "./lib/reminders.ts";
 import { findEditor, health, openStudio, stopStudio, studioPage, WEB_URL } from "./lib/studio.ts";
@@ -177,6 +177,7 @@ async function transcriptHook(raw: unknown) {
   if (!FAST_HOOK) return {};
   const input = parsePayload(raw);
   if (input.event && input.event !== "transcript") return {};
+  if (!isBrowserInFront(input.frontmostApp)) return { reason: "cut fast path skipped: no browser in front" };
   const fast = parseFastCommand(String(input.transcript ?? ""));
   if (!fast) return {}; // not a directing command: let the agent handle it
   // The user meant the moment they *started* speaking: their audio length plus ASR/hook overhead.
