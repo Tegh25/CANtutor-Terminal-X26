@@ -13,7 +13,7 @@ interface Props {
 /**
  * Clappy — the Cut! mascot. A clapperboard with a face whose clapper arm
  * snaps shut when you say "Cut." Pure SVG + CSS; moods swap mouth/eyes and
- * drive the arm animation (see .clappy-* in globals.css).
+ * drive the arm animation (see .clappy-* in app/styles/base.css).
  */
 export default function Mascot({ size = 120, mood = "idle", className = "", look = { x: 0, y: 0 } }: Props) {
   const px = Math.max(-1, Math.min(1, look.x)) * 3.5;

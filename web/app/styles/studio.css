@@ -214,3 +214,32 @@
 .library-row:hover { transform: translateX(4px); background: var(--ink-4); }
 .library-row .num { min-width: 26px; font: 900 22px var(--font-display); color: var(--sun); }
 .library-row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
+
+/* ---------------------------------------------------------------- voice focus (orchestrator) */
+.transcript .num { display: inline-block; min-width: 20px; margin-right: 6px; font: 700 11px var(--font-mono); color: var(--muted-dark);
+  text-align: right; vertical-align: 2px; }
+.transcript p.focused { background: rgba(255, 212, 0, .13); box-shadow: -4px 0 0 var(--sun); border-radius: 8px; padding: 2px 6px; margin-left: -6px;
+  animation: focus-in .35s var(--ease-spring); }
+@keyframes focus-in { from { box-shadow: -14px 0 0 var(--sun); } }
+.transcript p.focused .num { color: var(--sun); font-weight: 800; }
+.transcript .w.focused { outline: 3px solid var(--sun); border-radius: 5px; }
+.piece.focused { outline: 3px solid var(--sun); outline-offset: -2px; z-index: 2; }
+.caption.focused { outline: 3px dashed var(--sun); outline-offset: 4px; border-radius: 6px; }
+.focus-bar { display: flex; align-items: center; gap: 10px; padding: 8px 12px; min-width: 0; background: var(--ink-2); color: var(--paper);
+  border: 3px solid #000; border-radius: 14px; box-shadow: 4px 4px 0 var(--sun); }
+.focus-bar .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
+
+/* ---------------------------------------------------------------- video picker (orchestrator) */
+.library-backdrop { position: fixed; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center; padding: 24px;
+  background: rgba(14, 13, 18, .72); backdrop-filter: blur(6px); animation: fade-in .2s ease-out; }
+@keyframes fade-in { from { opacity: 0; } }
+.library { width: min(640px, 100%); max-height: 100%; overflow: auto; display: flex; flex-direction: column; gap: 8px; padding: 18px;
+  background: var(--ink-2); color: var(--paper); border: 3px solid #000; border-radius: 22px; box-shadow: 8px 8px 0 var(--sun);
+  animation: pop-in .35s var(--ease-spring); }
+@keyframes pop-in { from { transform: scale(.92) translateY(10px); opacity: 0; } }
+.library-head { display: flex; align-items: center; gap: 10px; font: 900 20px var(--font-display); }
+.library-row { display: flex; align-items: center; gap: 12px; text-align: left; flex-shrink: 0; padding: 10px 12px; background: var(--ink-3);
+  border: 2px solid #000; border-radius: 14px; transition: transform .2s var(--ease-spring), background .2s; }
+.library-row:hover { transform: translateX(4px); background: var(--ink-4); }
+.library-row .num { font: 900 20px var(--font-display); color: var(--sun); min-width: 26px; }
+.library-row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
