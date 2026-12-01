@@ -1,19 +1,22 @@
 """Footage transcription with word timestamps.
 
-Provider order for CUT_TRANSCRIBER=auto: Backboard.io (spec default) ->
-direct OpenAI Whisper -> local faster-whisper (offline, optional install) ->
-none. With "none", Cut! still works: cuts snap to pauses, dead air is
-removed from silence detection, and only word-level features are disabled.
+Default: local faster-whisper on the CPU (free, offline once the model is
+downloaded). Backboard.io or OpenAI are used only when CUT_TRANSCRIBER names
+them, and never as a silent fallback, so footage stays on this computer unless
+the user chose otherwise. With "none", Cut! still works: cuts snap to pauses and
+dead air is removed from silence detection; word-level features are disabled.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import subprocess
+import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import httpx
 
@@ -27,7 +30,14 @@ class TranscriptionError(RuntimeError):
 
 
 # Whisper drops disfluencies unless the prompt contains some; we need the "um"s.
-FILLER_PROMPT = "Um, uh, so, like, you know."
+FILLER_PROMPT = "Umm, let me think like, hmm... Okay, here's what I'm, like, thinking. Uh, so, um, yeah."
+
+
+VERSION = 2  # 2: hesitations recovered and fitted to the audio; timing from WAV, not MP3
+
+
+def _mime(audio: Path) -> str:
+    return "audio/wav" if audio.suffix.lower() == ".wav" else "audio/mpeg"
 
 
 def _clean(words: list[dict]) -> list[dict]:
@@ -41,7 +51,15 @@ def _clean(words: list[dict]) -> list[dict]:
         if text and end >= start:
             out.append({"text": text, "start": round(start, 3), "end": round(max(end, start + 0.02), 3)})
     out.sort(key=lambda x: x["start"])
-    return out
+    # Whisper splits hyphenated words into tokens ("read", "-after", "-write"): join them back.
+    joined: list[dict] = []
+    for w in out:
+        if joined and w["text"].startswith("-") and len(w["text"]) > 1 and w["start"] - joined[-1]["end"] < 0.3:
+            joined[-1]["text"] += w["text"]
+            joined[-1]["end"] = max(joined[-1]["end"], w["end"])
+        else:
+            joined.append(w)
+    return joined
 
 
 def _find_words(obj: Any) -> list[dict] | None:
@@ -131,7 +149,7 @@ def _backboard(audio: Path) -> list[dict]:
             f"{config.BACKBOARD_URL}/threads/messages",
             headers={"X-API-Key": config.BACKBOARD_API_KEY},
             data={"voice": json.dumps(voice), "send_to_llm": "false", "content": "Transcribe this footage."},
-            files={"audio_file": (audio.name, fh, "audio/mpeg")},
+            files={"audio_file": (audio.name, fh, _mime(audio))},
             timeout=180,
         )
     if r.status_code >= 400:
@@ -190,7 +208,7 @@ def _openai(audio: Path) -> list[dict]:
             headers={"Authorization": f"Bearer {config.OPENAI_API_KEY}"},
             data={"model": "whisper-1", "response_format": "verbose_json", "timestamp_granularities[]": "word",
                   "prompt": FILLER_PROMPT},
-            files={"file": (audio.name, fh, "audio/mpeg")},
+            files={"file": (audio.name, fh, _mime(audio))},
             timeout=180,
         )
     if r.status_code >= 400:
@@ -205,73 +223,170 @@ def _openai(audio: Path) -> list[dict]:
 _MODEL_CACHE: dict = {}
 
 
-def _local_model(cls):
-    """Load the local model once per process (it takes a few seconds)."""
-    if config.LOCAL_WHISPER_MODEL not in _MODEL_CACHE:
-        _MODEL_CACHE[config.LOCAL_WHISPER_MODEL] = cls(config.LOCAL_WHISPER_MODEL, device="cpu", compute_type="int8")
-    return _MODEL_CACHE[config.LOCAL_WHISPER_MODEL]
+_model_lock = threading.Lock()
 
 
-def _local(audio: Path) -> list[dict]:
-    try:
-        from faster_whisper import WhisperModel  # type: ignore
-    except ImportError as exc:  # pragma: no cover - optional dependency
-        raise TranscriptionError("faster-whisper is not installed (pip install -r requirements-local.txt).") from exc
-    import subprocess
+def local_model():
+    """Load the local model once per process (a few seconds); downloads it the first time."""
+    from . import models
 
+    name = config.LOCAL_WHISPER_MODEL
+    with _model_lock:
+        if name not in _MODEL_CACHE:
+            try:
+                from faster_whisper import WhisperModel  # type: ignore
+            except ImportError as exc:
+                raise TranscriptionError(
+                    "The local speech engine isn't installed. Run scripts/dev.ps1 (or dev.sh) once.") from exc
+            try:
+                folder = models.ensure(name)
+            except RuntimeError as exc:
+                raise TranscriptionError(str(exc)) from exc
+            _MODEL_CACHE[name] = WhisperModel(str(folder), device="cpu", compute_type="int8",
+                                              cpu_threads=max(1, min(8, (os.cpu_count() or 4) - 1)))
+        return _MODEL_CACHE[name]
+
+
+def pcm16k(path: Path):
+    """Decode any audio/video file to 16 kHz mono float32 with ffmpeg."""
     import numpy as np
 
     # Decode with ffmpeg ourselves: faster-whisper's PyAV path breaks across `av` releases.
     pcm = subprocess.run(
-        [config.FFMPEG, "-v", "error", "-i", str(audio), "-f", "f32le", "-ac", "1", "-ar", "16000", "-"],
+        [config.FFMPEG, "-v", "error", "-i", str(path), "-f", "f32le", "-ac", "1", "-ar", "16000", "-"],
         capture_output=True, check=True, timeout=300,
     ).stdout
-    samples = np.frombuffer(pcm, dtype=np.float32)
-    model = _local_model(WhisperModel)
-    segments, _ = model.transcribe(samples, word_timestamps=True, vad_filter=False,
-                                   initial_prompt=FILLER_PROMPT)
+    return np.frombuffer(pcm, dtype=np.float32)
+
+
+def _language() -> str | None:
+    return "en" if config.LOCAL_WHISPER_MODEL.endswith(".en") else (config.TRANSCRIBE_LANGUAGE or None)
+
+
+def decode_snippet(samples) -> str:
+    """What the local model hears in a short stretch of audio, on its own (no timings)."""
+    # Temperature 0 only, so the same sound always gets the same answer (the fallback samples at
+    # random), with a small beam: greedy decoding alone misreads some held sounds ("Aha!").
+    segments, _ = local_model().transcribe(samples, language=_language(), beam_size=3, vad_filter=False,
+                                           without_timestamps=True, condition_on_previous_text=False,
+                                           initial_prompt=FILLER_PROMPT, temperature=0.0)
+    return " ".join(s.text.strip() for s in segments).strip()
+
+
+def decode_words(samples) -> list[tuple[str, float, float]]:
+    """Like decode_snippet, with each word's start and end (seconds into the snippet)."""
+    segments, _ = local_model().transcribe(samples, language=_language(), beam_size=1, vad_filter=False,
+                                           word_timestamps=True, condition_on_previous_text=False,
+                                           initial_prompt=FILLER_PROMPT, temperature=0.0)
+    return [(w.word.strip(), float(w.start), float(w.end)) for s in segments for w in (s.words or [])]
+
+
+Progress = Callable[..., None]  # progress(done 0..1 or None when it can't be measured, label=None)
+
+
+def transcribe_samples(samples, progress: Progress | None = None,
+                       recover: bool = True) -> tuple[list[dict], dict]:
+    """16 kHz mono samples -> (words, filler-recovery report).
+
+    progress(done) is called as the model works through the audio (done = how far it has got);
+    the hesitation check that follows can't be measured, so it reports done=None.
+    """
+    from . import fillers
+
+    model = local_model()
+    duration = max(samples.size / 16000, 0.001)
+    segments, _ = model.transcribe(samples, language=_language(),
+                                   word_timestamps=True, initial_prompt=FILLER_PROMPT,
+                                   # Skip non-speech before decoding: stops invented words in long pauses
+                                   # and keeps word edges out of the silence (fillers are voiced, so they stay).
+                                   vad_filter=True, vad_parameters={"min_silence_duration_ms": 500},
+                                   condition_on_previous_text=False)
     words = []
-    for seg in segments:
+    for seg in segments:  # a generator: each segment is decoded as we ask for it
         for w in seg.words or []:
             words.append({"word": w.word, "start": w.start, "end": w.end})
-    return _clean(words)
+        if progress:
+            progress(min(1.0, seg.end / duration))
+    words = _clean(words)
+    report: dict = {}
+    if recover and config.RECOVER_FILLERS and words:
+        if progress:
+            progress(None, "Checking for hesitations the first pass missed")
+        words, report = fillers.recover(samples, words, decode_snippet, decode_words=decode_words)
+        if report.get("found"):
+            log.info("recovered %s hesitation(s) the first pass merged into other words", len(report["found"]))
+    return words, report
+
+
+def _local(audio: Path, progress: Progress | None = None) -> list[dict]:
+    return transcribe_samples(pcm16k(audio), progress)[0]
+
+
+SPEECH_RMS = 0.012  # 10 ms frames louder than this count as voice
+
+
+def transcribe_command(path: Path) -> tuple[str, float, float]:
+    """A short spoken command -> (text, speech onset in s, recording length in s).
+
+    Uses the same local model as footage. Recordings with under 0.25 s of voice
+    return "" instead of letting Whisper invent words for silence.
+    """
+    import numpy as np
+
+    samples = pcm16k(path)
+    length = samples.size / 16000
+    hop = 160
+    n = samples.size // hop
+    if n == 0:
+        return "", 0.0, length
+    rms = np.sqrt(np.mean(np.square(samples[: n * hop].reshape(n, hop)), axis=1))
+    voiced = np.flatnonzero(rms > SPEECH_RMS)
+    if voiced.size < 25:
+        return "", 0.0, length
+    onset = float(voiced[0]) * hop / 16000
+    model = local_model()
+    segments, _ = model.transcribe(samples, language="en", beam_size=5, vad_filter=False,
+                                   condition_on_previous_text=False, without_timestamps=True,
+                                   initial_prompt="Cut, clean up, pauses, filler words, captions, export, "
+                                                  "TikTok, Reels, Shorts, undo.")
+    text = " ".join(s.text.strip() for s in segments).strip()
+    return text, round(onset, 3), round(length, 3)
 
 
 def available_providers() -> list[str]:
+    """The engine that will be used, then any cloud provider the user explicitly chose."""
+    from . import models
+
     order = []
-    if config.BACKBOARD_API_KEY:
-        order.append("backboard")
-    if config.OPENAI_API_KEY:
-        order.append("openai")
-    try:
-        import faster_whisper  # type: ignore  # noqa: F401
+    if config.TRANSCRIBER in ("backboard", "openai"):
+        if (config.TRANSCRIBER == "backboard" and config.BACKBOARD_API_KEY) or \
+                (config.TRANSCRIBER == "openai" and config.OPENAI_API_KEY):
+            order.append(config.TRANSCRIBER)
+    if config.TRANSCRIBER != "none" and models.engine_installed():
         order.append("local")
-    except ImportError:
-        pass
     return order
 
 
-def transcribe(audio: Path) -> tuple[list[dict], str]:
+def transcribe(audio: Path, progress: Progress | None = None) -> tuple[list[dict], str]:
     """Returns (words, provider).
 
-    Tries each available provider in order and moves on whenever one fails or
-    returns no word timestamps. If a provider produced text but nobody produced
-    timings, the text is spread over the speech to estimate them ("<provider>~").
-    Raises TranscriptionError only when nothing at all could be transcribed.
+    Uses the local engine unless the user explicitly chose a cloud provider
+    (CUT_TRANSCRIBER); a chosen cloud provider falls back to local, never the
+    other way round. If a provider produced text but no timings, the text is
+    spread over the speech to estimate them ("<provider>~").
+    Raises TranscriptionError when nothing at all could be transcribed.
     """
-    forced = config.TRANSCRIBER
-    if forced == "none":
+    if config.TRANSCRIBER == "none":
         return [], "none"
-    if forced in {"backboard", "openai", "local"}:
-        providers = [forced] + [p for p in available_providers() if p != forced]
-    else:
-        providers = available_providers()
+    providers = available_providers()
+    if not providers:
+        raise TranscriptionError("The local speech engine isn't installed. Run scripts/dev.ps1 (or dev.sh) once.")
     fns = {"backboard": _backboard, "openai": _openai, "local": _local}
     errors: list[str] = []
     text_only: tuple[str, str] | None = None
     for name in providers:
         try:
-            words = fns[name](audio)
+            words = fns[name](audio, progress) if name == "local" and progress else fns[name](audio)
             log.info("transcribed %s words via %s", len(words), name)
             return words, name
         except NoTimings as exc:

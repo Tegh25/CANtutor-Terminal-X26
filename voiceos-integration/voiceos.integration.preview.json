@@ -112,7 +112,11 @@
     },
     "export": {
       "args": {
-        "platform": "tiktok"
+        "platforms": [
+          "tiktok",
+          "reels",
+          "shorts"
+        ]
       },
       "expectedGlanceBlocks": 2
     },
@@ -181,6 +185,40 @@
     "show_export": {
       "args": {
         "action": "reveal"
+      },
+      "expectedGlanceBlocks": 2
+    },
+    "make_short": {
+      "args": {
+        "video": "latest",
+        "seconds": 30,
+        "platforms": [
+          "tiktok"
+        ]
+      },
+      "expectedGlanceBlocks": 3
+    },
+    "punch_in": {
+      "args": {
+        "count": 3
+      },
+      "expectedGlanceBlocks": 2
+    },
+    "write_post": {
+      "args": {
+        "platform": "tiktok"
+      },
+      "expectedGlanceBlocks": 2
+    },
+    "seek": {
+      "args": {
+        "time": "30 seconds"
+      },
+      "expectedGlanceBlocks": 2
+    },
+    "direct": {
+      "args": {
+        "instruction": "Clean up my latest recording, remove the pauses and filler words, add captions and export it."
       },
       "expectedGlanceBlocks": 2
     }

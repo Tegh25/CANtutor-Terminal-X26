@@ -1,2 +1,0 @@
-# Optional: offline transcription with word timestamps (no API key needed).
-faster-whisper>=1.0

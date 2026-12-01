@@ -70,8 +70,14 @@ def norm_word(text: str) -> str:
     return re.sub(r"[^a-z0-9']", "", text.lower())
 
 
+# Drawn-out spellings ASR produces for hesitations: "ummm", "uhhh", "hmmm", "errm".
+# Real words that resemble fillers ("like", "so", "you know") are never cut by default.
+FILLER_RE = re.compile(r"^(?:u+m+|u+h+|u+h+m+|h+m+|e+r+m*|a+h+|m+|m+h+m+)$")
+
+
 def is_filler(text: str) -> bool:
-    return norm_word(text) in FILLERS
+    w = norm_word(text)
+    return w in FILLERS or bool(FILLER_RE.match(w))
 
 
 def refine_words(words: list[dict], silences: list[Range]) -> list[dict]:
@@ -81,6 +87,9 @@ def refine_words(words: list[dict], silences: list[Range]) -> list[dict]:
       this at the end of a phrase) gets a share of the neighbour's span.
     - Words never extend into detected silence: ends are pulled back to where
       the silence starts and starts pushed to where it ends.
+    - A word lying entirely inside detected silence can't be speech (Whisper
+      sometimes invents a word in a long pause), so it is dropped.
+    Filler words are left alone: cutting a little silence with them is harmless.
     """
     out = [dict(w) for w in words]
     for i in range(1, len(out)):
@@ -90,7 +99,13 @@ def refine_words(words: list[dict], silences: list[Range]) -> list[dict]:
             lp, lw = len(norm_word(prev["text"])) or 1, len(norm_word(w["text"])) or 1
             mid = a + (b - a) * lp / (lp + lw)
             prev["end"], w["start"] = round(mid, 3), round(mid, 3)
+    # Hesitations are left as the filler check set them: a quiet "mmm" or the fade of an
+    # "uhhh" sits under the silence threshold, and trimming it would leave that part in.
+    out = [w for w in out if is_filler(w["text"]) or
+           not any(a + 0.05 <= w["start"] and w["end"] <= b - 0.05 for a, b in silences)]
     for w in out:
+        if is_filler(w["text"]):
+            continue
         for a, b in silences:
             if w["start"] < a < w["end"] and (a - w["start"]) >= 0.5 * (w["end"] - w["start"]):
                 w["end"] = round(max(w["start"] + 0.05, a), 3)
@@ -171,6 +186,22 @@ def _latest(edits: list[dict], kind: str) -> list[dict]:
     return [e for e in edits if e.get("type") == kind]
 
 
+PUNCH = 1.08  # "smooth the cuts": every other shot after a jump cut is framed this much tighter
+
+
+def _alternate_framing(pieces: list[dict]) -> None:
+    """Disguise jump cuts the way editors do: alternate the framing (full, slightly tighter)
+    at each cut, so the join reads as a change of shot rather than a skip. Pieces with a
+    zoom the user asked for keep it. No frames are blended, so nothing ghosts, and the
+    preview shows exactly what the export will be."""
+    tight = False
+    for i, p in enumerate(pieces):
+        if i and abs(pieces[i - 1]["src_end"] - p["src_start"]) > 0.02:
+            tight = not tight
+        if tight and p["zoom"] == 1.0:
+            p["zoom"] = PUNCH
+
+
 def compute_plan(el: dict, words: list[dict] | None = None) -> dict:
     words = words or []
     duration = float(el["duration"])
@@ -231,6 +262,9 @@ def compute_plan(el: dict, words: list[dict] | None = None) -> dict:
                 "clip": clip_index(mid),
             })
             out_t += length
+
+    if el.get("transitions", "cut") == "smooth":
+        _alternate_framing(pieces)
 
     plan = {
         "pieces": pieces,
@@ -295,7 +329,10 @@ def caption_events(el: dict, words: list[dict], plan: dict) -> list[dict]:
         timed = []
         for i, w in enumerate(words):
             spans = map_src_range(plan, w["start"], w["end"])
-            if spans:
+            length = w["end"] - w["start"]
+            cut = sum(max(0.0, min(b, w["end"]) - max(a, w["start"])) for a, b in plan.get("removed", []))
+            # A word that was (mostly) cut, like a removed "uh", leaves a sliver at the join: no caption.
+            if spans and length - cut >= max(0.04, 0.5 * length):
                 timed.append((spans[0][0], spans[0][1], i))
         timed.sort()
         chunk: list[tuple[float, float, int]] = []
@@ -326,9 +363,15 @@ def caption_events(el: dict, words: list[dict], plan: dict) -> list[dict]:
                     "parts": parts,
                     "color": color,
                     "highlight": highlight,
-                    "size": 1.0,
+                    "size": float(style.get("size", 1.0)),
                     "preset": style.get("preset", "pop"),
                 })
+
+        # One word caption on screen at a time: a chunk's last word can't linger over the next chunk.
+        events.sort(key=lambda ev: ev["out_start"])
+        for cur, nxt in zip(events, events[1:]):
+            if cur["out_end"] > nxt["out_start"]:
+                cur["out_end"] = round(max(cur["out_start"] + 0.04, nxt["out_start"]), 3)
 
     for e in _latest(el.get("edits", []), "caption"):
         for a, b in map_src_range(plan, e["start"], e["end"]):

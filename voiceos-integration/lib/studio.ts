@@ -19,11 +19,23 @@ export const WEB_URL = (process.env.CUT_WEB_URL || "http://localhost:3000").repl
 /** The editor is the /studio page; the site root is the landing page. */
 export const studioPage = (origin: string) => `${new URL(origin).origin}/studio`;
 
-/** The repo checkout holding backend/ and web/. By default, the folder above this integration. */
+/** This integration's own folder (where voiceos.integration.json lives). */
+export const integrationDir = () => fileURLToPath(new URL("..", import.meta.url));
+
+/**
+ * The repo checkout holding backend/ and web/: the Configure setting, else the
+ * path `install-voiceos.ts` wrote into `.cut-project` when it copied this
+ * folder into VoiceOS, else the folder above this integration.
+ */
 export function projectDir(): string {
   const set = process.env.CUT_PROJECT_DIR?.trim();
-  if (set) return resolve(set.replace(/^~(?=$|\/)/, homedir()));
-  return resolve(fileURLToPath(new URL("..", import.meta.url)), "..");
+  if (set) return resolve(set.replace(/^~(?=$|[\\/])/, homedir()));
+  const marker = join(integrationDir(), ".cut-project");
+  if (existsSync(marker)) {
+    const saved = readFileSync(marker, "utf8").trim();
+    if (saved) return resolve(saved);
+  }
+  return resolve(integrationDir(), "..");
 }
 
 const STATE_DIR = join(homedir(), ".cut-studio"); // logs and pids, outside anything the backend serves
@@ -45,7 +57,7 @@ async function fetchQuietly(url: string, timeoutMs: number, headers?: Record<str
   }
 }
 
-export async function health(): Promise<{ ok: boolean; editor_connected?: boolean } | null> {
+export async function health(): Promise<{ ok: boolean; editor_connected?: boolean; editor_visible?: boolean } | null> {
   const res = await fetchQuietly(`${API_URL}/api/health`, 1_500);
   return res?.ok ? ((await res.json().catch(() => null)) as any) : null;
 }

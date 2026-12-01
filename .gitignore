@@ -13,3 +13,27 @@ backend/data/
 samples/*.mp4
 *.log
 .DS_Store
+
+# VoiceOS install markers
+.cut-project
+.cut-reload
+# Playwright CLI output (may contain credentials)
+.playwright-cli/
+
+# Local speech model (downloaded once by scripts/dev.ps1 / dev.sh)
+backend/models/
+
+# Static copy of the site served by the backend (npm run build:ui)
+web/out/
+
+# Diagnostic log (backend/logs/cut.log): stays on this computer
+backend/logs/
+
+# Local AI-assistant and design tooling, not part of Cut! (settings may hold credentials;
+# .skill-quarantine holds a skill that was flagged unsafe and must never be shipped)
+.claude/
+.agents/
+.impeccable/
+.playwright/
+.skill-quarantine/
+skills-lock.json

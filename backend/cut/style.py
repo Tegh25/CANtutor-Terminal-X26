@@ -131,8 +131,8 @@ def observe(transcript: str, tools: list[dict]) -> dict:
 
 
 def _remember(note: str) -> None:
-    """Best-effort Backboard memory write, off the request path."""
-    if not config.BACKBOARD_API_KEY:
+    """Best-effort Backboard memory write, off the request path. Only if the user chose Backboard."""
+    if config.LLM != "backboard" or not config.BACKBOARD_API_KEY:
         return
 
     def run():

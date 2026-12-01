@@ -48,3 +48,11 @@ def test_punctuation_is_copied_from_transcript():
     words = [{"text": t, "start": i, "end": i + 0.5} for i, t in enumerate(["So", "um", "the", "price", "Wow"])]
     out = transcribe.punctuate(words, "So, um, the price. Wow!")
     assert [w["text"] for w in out] == ["So,", "um,", "the", "price.", "Wow!"]
+
+
+def test_hyphenated_words_are_joined_back():
+    from cut.transcribe import _clean
+    words = [{"word": " read", "start": 1.0, "end": 1.2}, {"word": "-after", "start": 1.2, "end": 1.4},
+             {"word": "-write", "start": 1.4, "end": 1.7}, {"word": " data", "start": 1.8, "end": 2.0}]
+    assert [w["text"] for w in _clean(words)] == ["read-after-write", "data"]
+    assert _clean(words)[0]["end"] == 1.7
