@@ -8,17 +8,22 @@ concat demuxer, so no libass/freetype build of ffmpeg is required.
 
 from __future__ import annotations
 
+import json
+import re
+import shutil
 import subprocess
 import time
+from typing import Callable
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
 from . import config
-from .media import MediaError
+from .media import MediaError, verify_export
 from .timeline import compute_plan
 
 PLATFORMS = {
+    "original": {"aspect": None, "label": "Original"},  # keeps the frame shape the edit has
     "tiktok": {"aspect": "9:16", "label": "TikTok"},
     "reels": {"aspect": "9:16", "label": "Reels"},
     "shorts": {"aspect": "9:16", "label": "Shorts"},
@@ -157,9 +162,46 @@ def build_caption_track(events: list[dict], out_duration: float, w: int, h: int,
 
 # --------------------------------------------------------------------------- export
 
-def export(project, platform: str) -> dict:
+TRANSITIONS = ("smooth", "cut")  # see timeline._alternate_framing
+
+
+def export_name(source: str, platform: str, stamp: str) -> str:
+    """"CutFootageRaw-edit-20261130-120103.mp4", "CutFootageRaw-tiktok-…": what it is, then when."""
+    stem = re.sub(r"[^A-Za-z0-9 _.()-]+", "", Path(source).stem).strip(" .-")[:48] or "video"
+    return f"{stem}-{'edit' if platform == 'original' else platform}-{stamp}.mp4"
+
+
+def seams(plan: dict) -> list[int]:
+    """Indexes i where piece i ends and piece i+1 starts somewhere else in the source (a cut)."""
+    p = plan["pieces"]
+    return [i for i in range(len(p) - 1) if abs(p[i]["src_end"] - p[i + 1]["src_start"]) > 0.02]
+
+
+def _run_ffmpeg(args: list[str], work: Path, on_progress: Callable[[float], object]) -> None:
+    """Run ffmpeg, reporting seconds of output written as it goes (its -progress feed).
+    Stops ffmpeg if the user cancels (on_progress raises progress.Cancelled)."""
+    work.mkdir(parents=True, exist_ok=True)
+    errlog = work / "ffmpeg.log"
+    with open(errlog, "w") as err:
+        proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=err, text=True)
+        try:
+            for line in proc.stdout:  # "out_time_us=1234567" lines, several per second
+                key, _, value = line.strip().partition("=")
+                if key in ("out_time_us", "out_time_ms") and value.isdigit():
+                    on_progress(int(value) / 1e6)
+            proc.wait(timeout=1800)
+        except BaseException:
+            proc.kill()
+            proc.wait()
+            raise
+    if proc.returncode != 0:
+        tail = " | ".join(errlog.read_text(errors="replace").strip().splitlines()[-5:])
+        raise MediaError(f"Export failed: {tail}")
+
+
+def export(project, platform: str, tracker=None) -> dict:
     if platform not in PLATFORMS:
-        raise ValueError(f"Unknown platform '{platform}'. Use tiktok, reels, shorts or youtube.")
+        raise ValueError(f"Unknown platform '{platform}'. Use original, tiktok, reels, shorts or youtube.")
     meta, el = project.meta, project.editlist
     plan = compute_plan(el, project.words)
     if not plan["pieces"]:
@@ -171,7 +213,8 @@ def export(project, platform: str) -> dict:
     stamp = time.strftime("%Y%m%d-%H%M%S")
     out_dir = project.dir / "exports"
     out_dir.mkdir(exist_ok=True)
-    out_path = out_dir / f"{platform}-{stamp}.mp4"
+    out_path = out_dir / export_name(meta.get("filename") or "video", platform, stamp)
+    partial = out_dir / f".{out_path.stem}.partial.mp4"  # never listed as an export until it's verified
     work = project.dir / "render" / stamp
 
     caption_list = build_caption_track(plan["captions"], plan["out_duration"], out_w, out_h, work)
@@ -182,7 +225,6 @@ def export(project, platform: str) -> dict:
     graph = [f"[0:v]split={n}" + "".join(f"[vs{i}]" for i in range(n)) if n > 1 else "[0:v]null[vs0]"]
     if has_audio:
         graph.append(f"[0:a]asplit={n}" + "".join(f"[as{i}]" for i in range(n)) if n > 1 else "[0:a]anull[as0]")
-    concat_inputs = []
     for i, p in enumerate(pieces):
         cw, ch, cx, cy = crop_box(src_w, src_h, out_w, out_h, p["zoom"])
         graph.append(
@@ -190,14 +232,17 @@ def export(project, platform: str) -> dict:
             f"crop={cw}:{ch}:{cx}:{cy},scale={out_w}:{out_h},setsar=1,"
             f"setpts=PTS/{p['rate']:.4f},fps=30,format=yuv420p[v{i}]"
         )
-        concat_inputs.append(f"[v{i}]")
         if has_audio:
+            # 8 ms fades at every join so cuts don't click.
+            length = (p["src_end"] - p["src_start"]) / p["rate"]
+            fades = (f",afade=t=in:st=0:d=0.008,afade=t=out:st={max(0.0, length - 0.008):.3f}:d=0.008"
+                     if length > 0.05 else "")
             graph.append(
                 f"[as{i}]atrim=start={p['src_start']:.3f}:end={p['src_end']:.3f},asetpts=PTS-STARTPTS,"
-                f"{atempo_chain(p['rate'])},aresample=48000[a{i}]"
+                f"{atempo_chain(p['rate'])}{fades},aresample=48000[a{i}]"
             )
-            concat_inputs.append(f"[a{i}]")
-    graph.append("".join(concat_inputs) + f"concat=n={n}:v=1:a={1 if has_audio else 0}[cv]" + ("[ca]" if has_audio else ""))
+    streams = "".join(f"[v{i}]" + (f"[a{i}]" if has_audio else "") for i in range(n))
+    graph.append(streams + f"concat=n={n}:v=1:a={1 if has_audio else 0}[cv]" + ("[ca]" if has_audio else ""))
     if caption_list:
         graph.append("[1:v]format=rgba[cap]")
         graph.append("[cv][cap]overlay=0:0:eof_action=pass:format=auto,format=yuv420p[outv]")
@@ -211,13 +256,21 @@ def export(project, platform: str) -> dict:
     if has_audio:
         args += ["-map", "[ca]", "-c:a", "aac", "-b:a", "160k"]
     args += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-r", "30",
-             "-t", f"{plan['out_duration']:.3f}", "-movflags", "+faststart", str(out_path)]
+             "-t", f"{plan['out_duration']:.3f}", "-movflags", "+faststart",
+             "-progress", "pipe:1", "-nostats", "-f", "mp4", str(partial)]
 
     started = time.time()
-    proc = subprocess.run(args, capture_output=True, text=True, timeout=1800)
-    if proc.returncode != 0:
-        tail = " | ".join((proc.stderr or "").strip().splitlines()[-5:])
-        raise MediaError(f"Export failed: {tail}")
+    total = max(plan["out_duration"], 0.001)
+    try:
+        _run_ffmpeg(args, work, lambda written: tracker and tracker.update(written / total))
+        if tracker:
+            tracker.update(None, "Checking the file")
+        verified = verify_export(partial, plan["out_duration"], has_audio, out_w, out_h)
+        partial.replace(out_path)
+        out_path.with_suffix(".json").write_text(json.dumps({"verified": verified, "platform": platform}))
+    finally:
+        partial.unlink(missing_ok=True)
+        shutil.rmtree(work, ignore_errors=True)
     return {
         "platform": platform,
         "label": PLATFORMS[platform]["label"],
@@ -229,4 +282,17 @@ def export(project, platform: str) -> dict:
         "height": out_h,
         "duration": plan["out_duration"],
         "render_seconds": round(time.time() - started, 1),
+        "verified": verified,
     }
+
+
+def copy_export(project, info: dict, platform: str) -> dict:
+    """Another platform with the same frame shape: reuse the finished render instead of encoding it again."""
+    src = Path(info["path"])
+    out_path = src.with_name(export_name(project.meta.get("filename") or "video", platform,
+                                         src.stem.rsplit("-", 2)[-2] + "-" + src.stem.rsplit("-", 2)[-1]))
+    shutil.copyfile(src, out_path)
+    if src.with_suffix(".json").exists():
+        out_path.with_suffix(".json").write_text(json.dumps({"verified": info.get("verified"), "platform": platform}))
+    return {**info, "platform": platform, "label": PLATFORMS[platform]["label"], "path": str(out_path),
+            "name": out_path.name, "url": f"/files/{project.id}/exports/{out_path.name}", "render_seconds": 0.0}

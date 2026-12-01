@@ -188,6 +188,16 @@ const Player = forwardRef<PlayerHandle, Props>(function Player(
     [onEvent, seekSrc, seekOut, goToPiece],
   );
 
+  // The preview skips cuts frame by frame, which browsers stop doing in a hidden tab; pause instead
+  // of letting it play through the parts that were removed.
+  useEffect(() => {
+    const onHide = () => {
+      if (document.hidden) videoRef.current?.pause();
+    };
+    document.addEventListener("visibilitychange", onHide);
+    return () => document.removeEventListener("visibilitychange", onHide);
+  }, []);
+
   // Space toggles playback (handy while testing; the product is voice-first).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -227,7 +237,7 @@ const Player = forwardRef<PlayerHandle, Props>(function Player(
             <div
               key={c.id}
               className={`caption ${c.kind} ${focus?.kind === "caption" && focus.id === c.id ? "focused" : ""}`}
-              style={{ fontSize: `calc(${vertical ? 5 : 7.5}cqh * ${c.size})` }}
+              style={{ fontSize: captionPx(c, frameW, frameH, vertical) }}
               onMouseEnter={() => sendHover({ kind: "caption", id: c.id })}
               onMouseLeave={() => sendHover(null)}
               onClick={(e) => e.stopPropagation()}
@@ -243,14 +253,35 @@ const Player = forwardRef<PlayerHandle, Props>(function Player(
         </div>
         {!playing && (
           <div className="play-hint">
-            <span>▶</span>
-            <small>Say “Action” or press space</small>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor" /></svg>
+            <small>Space to play</small>
           </div>
         )}
-        {zoom > 1 && <div className="badge zoom-badge">ZOOM {zoom.toFixed(1)}×</div>}
+        {zoom >= 1.15 && <div className="badge zoom-badge">Zoom {zoom.toFixed(2)}×</div>}
       </div>
     </div>
   );
 });
 
 export default Player;
+
+const CAPTION_FONT = '"Arial Black", "Archivo Variable", Impact, sans-serif';
+let measureCtx: CanvasRenderingContext2D | null = null;
+
+/** The caption's font size, worked out exactly as the exporter does (render.py _draw_event):
+ *  start at 5% of the frame height (7.5% for landscape) and shrink by 10% steps until the
+ *  line fits in 90% of the width. So the preview shows the size and line the file will have. */
+function captionPx(c: CaptionEvent, w: number, h: number, vertical: boolean): number {
+  if (!w || !h) return 0;
+  let size = Math.floor(h * (vertical ? 0.05 : 0.075) * c.size);
+  if (typeof document === "undefined") return size;
+  measureCtx ??= document.createElement("canvas").getContext("2d");
+  if (!measureCtx) return size;
+  const text = c.parts.map((p) => p.text.toUpperCase()).join(" ");
+  while (size > 6) {
+    measureCtx.font = `900 ${size}px ${CAPTION_FONT}`;
+    if (measureCtx.measureText(text).width <= w * 0.9) break;
+    size = Math.floor(size * 0.9);
+  }
+  return size;
+}

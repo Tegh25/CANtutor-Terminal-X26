@@ -113,3 +113,31 @@ def test_refine_words_fixes_whisper_tail_glitch():
     assert a["end"] - a["start"] < 0.2          # "a" no longer stretched
     assert video["end"] - video["start"] > 0.2  # "video" has a real span
     assert video["end"] <= 4.39                 # and stops where the silence starts
+
+
+def test_words_inside_a_silence_are_dropped_as_invented():
+    from cut.timeline import refine_words
+    words = [{"text": "forever.", "start": 11.7, "end": 12.06}, {"text": "Ever.", "start": 13.26, "end": 13.82},
+             {"text": "And", "start": 14.7, "end": 14.92}]
+    out = refine_words(words, [[12.1, 14.6]])
+    assert [w["text"] for w in out] == ["forever.", "And"]
+
+
+def test_a_mostly_cut_word_leaves_no_caption_sliver():
+    # The cut ends 30 ms before the hesitation does (it snapped to the audio, the word to Whisper).
+    edits = [{"id": "c", "type": "cut", "start": 0.78, "end": 0.97, "reason": "filler"}]
+    plan = compute_plan(el(edits, captionStyle={"auto": True, "punchlines": [], "color": "#FFFFFF",
+                                                "highlight": "#FFD400"}), WORDS)
+    texts = [p["text"] for ev in plan["captions"] for p in ev["parts"]]
+    assert "um" not in texts and "So" in texts and "the" in texts
+
+
+def test_smooth_cuts_alternate_the_framing_at_each_jump():
+    edits = [{"id": "a", "type": "cut", "start": 2, "end": 3}, {"id": "b", "type": "cut", "start": 5, "end": 6},
+             {"id": "z", "type": "zoom", "at": 7, "duration": 1, "scale": 1.3}]
+    hard = compute_plan(el(edits))
+    smooth = compute_plan(el(edits, transitions="smooth"))
+    assert [p["zoom"] for p in hard["pieces"]] == [1.0, 1.0, 1.0, 1.3, 1.0]
+    # full, tighter after the first cut, full after the second; the user's own zoom stays
+    assert [p["zoom"] for p in smooth["pieces"]] == [1.0, 1.08, 1.0, 1.3, 1.0]
+    assert smooth["out_duration"] == hard["out_duration"]

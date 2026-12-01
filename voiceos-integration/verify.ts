@@ -51,6 +51,7 @@ function mockCard(tool: string): any[] {
 let mock: ReturnType<typeof Bun.serve> | null = null;
 let apiUrl = process.env.CUT_API_URL || "http://localhost:8000";
 const calls: string[] = [];
+const jobs = new Map<string, any>();
 if (!live) {
   mock = Bun.serve({
     port: 0,
@@ -58,13 +59,38 @@ if (!live) {
       const url = new URL(req.url);
       const body: any = await req.json().catch(() => ({}));
       if (url.pathname === "/api/style/observe") return Response.json({ ok: true, habits: [] });
+      if (url.pathname === "/api/context") return Response.json({ context: "The Cut! video editor has “demo.mp4” open." });
+      if (url.pathname === "/api/say") {
+        const text = String(body.text ?? "");
+        const understood = /clean (it |this )?up|remove the pauses|captions/i.test(text) && !/music/i.test(text);
+        const exports = /export/i.test(text);
+        const plan = ["Open latest recording", "Remove pauses and filler words", "Add captions", ...(exports ? ["Export"] : [])];
+        if (body.dry_run) return Response.json({ ok: understood, plan: understood ? plan : [], compound: true });
+        calls.push(`say:${body.source ?? "tool"}`);
+        if (!understood) return Response.json({ ok: false, error: "I didn't understand “add music”." }, { status: 400 });
+        const id = `job-${jobs.size + 1}`;
+        const file = { path: exportPath, name: "original-test.mp4", label: "Original", bytes: 900_000 };
+        const steps = plan.map((label) => ({ label, state: "done", message: label }));
+        jobs.set(id, {
+          ok: true,
+          job: { id, state: "done", video: "demo raw.mp4", took: 8.5, summary: "Done in 8.5s", steps },
+          outcome: { ok: true, message: "Done in 8.5s", result: { steps: plan, ...(exports ? { exports: [{ name: file.name }], ...file } : {}) } },
+        });
+        if (body.wait === false) return Response.json({ ok: true, started: true, job_id: id, plan, compound: true });
+        return Response.json({ ok: true, heard: text, message: "Done in 8.5s", took: 8.5, job: { steps }, ...jobs.get(id).outcome });
+      }
+      const j = url.pathname.match(/^\/api\/jobs\/([\w-]+)$/);
+      if (j) return jobs.has(j[1]) ? Response.json(jobs.get(j[1])) : Response.json({ detail: "No such job." }, { status: 404 });
       const m = url.pathname.match(/^\/api\/cmd\/(\w+)$/);
       if (!m) return Response.json({ ok: false, error: "not found" }, { status: 404 });
       calls.push(`${m[1]}:${body.source ?? "tool"}`);
+      const file = { path: exportPath, name: "tiktok-test.mp4", label: "TikTok", bytes: 1_200_000 };
       const result: Record<string, unknown> =
-        m[1] === "export"
-          ? { path: exportPath, name: "tiktok-test.mp4", label: "TikTok", bytes: 1_200_000 }
-          : { tool: m[1], args: body.args };
+        m[1] === "export" || m[1] === "make_short"
+          ? { ...file, exports: [file] }
+          : m[1] === "write_post"
+            ? { post: "Why is it free? #fyp", copy: "Why is it free? #fyp" }
+            : { tool: m[1], args: body.args };
       return Response.json({ ok: true, result, card: mockCard(m[1]), message: `${m[1]} done` });
     },
   });
@@ -146,6 +172,14 @@ cut.decision === "handled" ? ok(`transcript hook handled "Cut." → ${cut.respon
 if (!live) {
   calls.includes("cut_here:hook") ? ok("hook path called the backend directly") : fail("hook path did not call the backend");
 }
+const goTo = await hook("voiceos_hook_transcript", {
+  hookApiVersion: 1, event: "transcript", transcript: "Go to 30 seconds.", source: "voice", audioDurationMs: 900,
+  frontmostApp: { name: "msedge" },
+});
+goTo.decision === "handled" ? ok("\"Go to 30 seconds\" is handled instantly as an absolute seek") : fail(`seek hook: ${JSON.stringify(goTo)}`);
+if (!live) {
+  calls.includes("seek:hook") ? ok("seek went straight to the backend") : fail("seek did not reach the backend");
+}
 const winCut = await hook("voiceos_hook_transcript", {
   hookApiVersion: 1, event: "transcript", transcript: "Cut.", source: "voice", audioDurationMs: 640,
   frontmostApp: { name: "brave" }, // how Windows names a browser
@@ -159,7 +193,42 @@ const inEditor = await hook("voiceos_hook_transcript", {
 const other = await hook("voiceos_hook_transcript", {
   hookApiVersion: 1, event: "transcript", transcript: "What's the weather in Toronto?", source: "voice",
 });
-!other.decision ? ok("transcript hook ignores non-editing speech") : fail(`hook hijacked: ${JSON.stringify(other)}`);
+!other.decision && !other.additionalContext
+  ? ok("transcript hook ignores non-editing speech")
+  : fail(`hook hijacked: ${JSON.stringify(other)}`);
+if (!live) {
+  const ask = await hook("voiceos_hook_transcript", {
+    hookApiVersion: 1, event: "transcript", transcript: "Turn this video into a TikTok", source: "voice",
+    frontmostApp: { name: "Slack" },
+  });
+  !ask.decision && String(ask.additionalContext ?? "").includes("Cut!")
+    ? ok("video requests get a one-line note about the open edit")
+    : fail(`no agent context: ${JSON.stringify(ask)}`);
+}
+const whole = await hook("voiceos_hook_transcript", {
+  hookApiVersion: 1, event: "transcript", source: "voice", frontmostApp: { name: "Slack" },
+  transcript: "Clean up my latest recording, remove the pauses and filler words, add captions and export it.",
+});
+whole.decision === "handled" && String(whole.responseText).startsWith("On it")
+  ? ok(`a whole edit is started instantly from any app → "${whole.responseText}"`)
+  : fail(`whole-edit hook: ${JSON.stringify(whole)}`);
+const demo = await hook("voiceos_hook_transcript", {
+  hookApiVersion: 1, event: "transcript", source: "voice", frontmostApp: { name: "chrome.exe", title: "Wordle" },
+  transcript: "Open Cut, import my latest video from Downloads, remove pauses and filler words, smooth the cuts and add yellow captions.",
+});
+demo.decision === "handled" && String(demo.responseText).startsWith("On it")
+  ? ok(`the demo request (edit only, no export) is started from another app → "${demo.responseText}"`)
+  : fail(`demo hook: ${JSON.stringify(demo)}`);
+const unclear = await hook("voiceos_hook_transcript", {
+  hookApiVersion: 1, event: "transcript", source: "voice", frontmostApp: { name: "Slack" },
+  transcript: "Clean up my latest recording and add music",
+});
+unclear.decision !== "handled" ? ok("a request Cut! doesn't fully understand goes to the agent instead") : fail(`claimed: ${JSON.stringify(unclear)}`);
+await new Promise((r) => setTimeout(r, 1_500)); // the whole edits finish in the background
+if (!live) {
+  calls.includes("say:hook") ? ok("the whole edit ran through the backend's parser") : fail("whole edit never reached /api/say");
+}
+
 const done = await hook("voiceos_hook_turn_complete", {
   hookApiVersion: 1, event: "turnComplete", transcript: "remove the dead air", responseText: "Done",
   tools: [{ tool: "remove_fillers", status: "done" }],
@@ -167,9 +236,14 @@ const done = await hook("voiceos_hook_turn_complete", {
 JSON.stringify(done) === "{}" ? ok("turnComplete hook accepted") : fail(`turnComplete: ${JSON.stringify(done)}`);
 
 if (!live) {
-  reminders.length === 1 && reminders[0].actions?.length === 2
-    ? ok(`export triggered a reminder: "${reminders[0].message}"`)
-    : fail(`expected one export reminder, got ${JSON.stringify(reminders)}`);
+  const ready = reminders.filter((r) => r.actions?.length === 2);
+  const finished = reminders.filter((r) => /^Cut! finished editing demo raw\.mp4 in 9 seconds\. Press play in Cut! to watch it\.$/.test(r.message));
+  ready.length === 4
+    ? ok(`export, make_short, direct and the instant whole edit each sent a ready reminder: "${ready[0].message}"`)
+    : fail(`expected four ready reminders, got ${JSON.stringify(reminders)}`);
+  finished.length === 1 && reminders.length === 5
+    ? ok(`an edit-only job says when it's really finished: "${finished[0].message}"`)
+    : fail(`expected one "finished editing" reminder for the edit-only job, got ${JSON.stringify(reminders)}`);
   const ack: any = await client.request(
     { method: "voiceos/reminders/action" as any, params: { notificationId: "n-1", actionId: "reveal_export", data: reminders[0]?.data } } as any,
     z.object({ ok: z.literal(true) }) as any,

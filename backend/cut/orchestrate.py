@@ -15,10 +15,14 @@ from __future__ import annotations
 import re
 import time
 
+import logging
+
 from . import commands as cmds
-from . import library, llm
+from . import intent, library, llm
 from .commands import CommandError, fmt, header, kv, live
 from .timeline import merge_ranges, norm_word, out_to_src, sentence_at, sentences, src_to_out, subtract_ranges
+
+log = logging.getLogger("cut")
 
 LIST_ROWS = 6
 TRANSCRIPT_PAGE = 120
@@ -48,15 +52,8 @@ def _removed(plan: dict, sentence: dict) -> bool:
 
 
 def _time(value) -> float:
-    """Accept 12.5, "12.5" or "1:02.5"."""
-    text = str(value).strip().lower().removesuffix("s")
-    try:
-        if ":" in text:
-            minutes, seconds = text.split(":", 1)
-            return int(minutes) * 60 + float(seconds)
-        return float(text)
-    except ValueError as exc:
-        raise CommandError(f"I didn't understand the time “{value}”. Say it like 0:12.") from exc
+    """Accept 12.5, "12.5", "1:02.5" or "22 seconds"."""
+    return cmds.parse_time(value)
 
 
 # --------------------------------------------------------------------------- library
@@ -64,7 +61,8 @@ def _time(value) -> float:
 def list_videos(project, args, ctx):
     global _last_listing
     query = (args.get("query") or "").strip()
-    videos = library.search(query, library.scan())
+    found = library.scan() + library.uploads()
+    videos = library.search(query, sorted(found, key=lambda v: v["modified"], reverse=True))
     if not videos:
         raise CommandError(f"I found no videos matching “{query}”." if query else
                            "I found no videos in Movies, Downloads, Desktop or your cloud folders.")
@@ -82,7 +80,13 @@ def list_videos(project, args, ctx):
     }
 
 
-def _opened(project, reopened: bool) -> dict:
+LATEST_WORDS = {"latest", "newest", "recent", "most", "last", "my", "the", "recording", "video", "clip", "take",
+                "footage", "upload", "uploaded", "imported", "import", "downloaded", "download", "downloads", "from",
+                "in", "folder", "i", "just", "that", "a", "one", "file", "recorded", "new", "desktop", "documents",
+                "videos", "movies", "pictures", "photos", "onedrive", "current", "open", "this"}
+
+
+def _opened(project, reopened: bool, where: str | None = None) -> dict:
     live.focus = None
     name = project.meta.get("filename", "video")
     state = "Reopened with your edits" if reopened else "Loading and transcribing"
@@ -90,26 +94,66 @@ def _opened(project, reopened: bool) -> dict:
         "result": {"opened": name, "reopened": reopened, "status": project.meta.get("status"),
                    "next": "The video is in the editor." if reopened else
                    "Processing takes a few seconds. Call status to check the transcript before editing by sentence."},
-        "card": [header("Opened", icon="folder"), kv(("Video", name), ("State", state))],
-        "message": f"Opened {name}",
+        "card": [header("Opened", icon="folder"), kv(("Video", name), ("State", state),
+                                                      *([("From", where)] if where else []))],
+        "message": f"Opened {name}" + (f" from {where}" if where and where != "Cut!" else ""),
         "opened": True,
     }
 
 
+SOURCES = {"downloads": "Downloads", "desktop": "Desktop", "documents": "Documents", "videos": "Videos",
+           "movies": "Movies", "pictures": "Pictures", "onedrive": "OneDrive", "imports": "imports",
+           "imported": "imports", "uploads": "imports", "current": "current", "recordings": None, "": None}
+
+
 def open_video(project, args, ctx):
+    """Open by number, by name, or "latest": the newest recording, or the newest in a named folder
+    ("from Downloads"), or the newest clip Cut! imported, or the one already open."""
     number, query = args.get("number"), (args.get("query") or "").strip()
+    raw = str(args.get("source") or "").strip().lower()
+    if raw not in SOURCES:
+        raise CommandError(f"I can't look in “{args.get('source')}”. Say Downloads, Desktop, Videos or Pictures.")
+    source = SOURCES[raw] or (intent.video_source(intent.normalize(query)) if query else None)
+    generic = not [t for t in library._tokens(query) if t not in LATEST_WORDS and t not in intent.GLUE]
     if number is not None:
-        listing = _last_listing or library.scan()[:12]
+        listing = _last_listing or sorted(library.scan() + library.uploads(), key=lambda v: v["modified"],
+                                          reverse=True)[:12]
         index = int(number) - 1
         if not 0 <= index < len(listing):
             raise CommandError(f"There's no number {int(number)} in the list. Say “show my videos”.")
         choice = listing[index]
+    elif source == "current":
+        if project is None:
+            raise CommandError("No video is open in Cut! yet. Say “open my latest recording”.")
+        return {"result": {"opened": project.meta.get("filename"), "reopened": True},
+                "message": f"Using {project.meta.get('filename', 'the open video')}", "opened": True}
+    elif source == "imports" and generic:
+        choice = library.latest_imported()
+        if not choice:
+            raise CommandError("Cut! hasn't imported any clips yet. Drop one into the studio.")
+    elif source and generic:  # a folder said out loud: "from Downloads" looks only there
+        choice = library.newest_in(source)
+        if not choice:
+            raise CommandError(f"I found no videos in your {source} folder.")
+    elif generic:
+        choice = library.latest()
+        if not choice:
+            raise CommandError("I found no videos in your Videos, Desktop, Pictures or cloud folders. "
+                               "Drop one into the studio.")
     else:
         matches = library.search(query, library.scan())
         if not matches:
             raise CommandError(f"I couldn't find a video matching “{query}”. Say “show my videos”.")
         choice = matches[0]
-    return _opened(*library.open_file(choice["path"]))
+    log.info("[open] %s → %s (%s)", query or source or number, choice.get("name"), choice.get("where"))
+    return _opened(*library.open_choice(choice), where=choice["where"])
+
+
+def open_studio(project, args, ctx):
+    """"Open Cut": the studio is already what's answering."""
+    name = project.meta.get("filename") if project else None
+    return {"result": {"studio": True, "video": name},
+            "message": "Cut! is open" + (f" with {name}" if name else ". Say “open my latest recording”.")}
 
 
 def open_url(project, args, ctx):
@@ -327,33 +371,34 @@ def _fit(sents: list[dict], seconds: float) -> list[dict]:
     return sorted(chosen, key=lambda s: s["index"])
 
 
-def autopilot(project, args, ctx):
-    """Clean up, trim to length, open on the best line, caption and reframe. One undo reverts it all."""
-    project = cmds._require(project)
-    if not project.words and project.transcript.get("status") in ("pending", "running"):
-        raise CommandError("Still transcribing this clip. Give it a few seconds.")
-    aspect = args.get("aspect") or "9:16"
-    seconds = float(args["seconds"]) if args.get("seconds") else None
-    if seconds is not None and seconds < 3:
-        raise CommandError("A short needs at least 3 seconds.")
+def _autopilot_pass(project, seconds: float | None, aspect: str, ctx) -> dict:
+    """Clean up, trim to length, open on the best line, punch in, caption and reframe, as one undo step.
+
+    Returns what it did, plus a per-step breakdown the time-saved meter prices.
+    """
     before = cmds._plan(project)["out_duration"]
     steps: list[str] = []
+    breakdown: dict[str, dict] = {}
     hook_text = ""
 
-    def attempt(label, fn):
+    def attempt(label, name, fn):
         try:
-            fn()
+            out = fn()
             steps.append(label)
+            breakdown[name] = (out or {}).get("result", {})
         except CommandError:
             pass
 
     with project.batch("Autopilot"):
-        attempt("cut dead air", lambda: cmds.remove_fillers(project, {"include_silence": True}, ctx))
+        # Shorts run on a fast rhythm; "relax" afterwards brings back more pause.
+        attempt("cut dead air", "remove_fillers", lambda: cmds.remove_fillers(project, {"include_silence": True, "pace": "fast"}, ctx))
         sents = [s for s in sentences(project.words) if not _removed(cmds._plan(project), s)] if project.words else []
-        if sents and seconds:
-            sents = _fit(sents, seconds)
-            _keep(project, sents)
+        if sents and seconds and sum(s["end"] - s["start"] for s in sents) > seconds:
+            kept = _fit(sents, seconds)
+            _keep(project, kept)
             steps.append(f"trimmed to {seconds:g}s")
+            breakdown["keep_sentences"] = {"removed_ranges": max(1, len(sents) - len(kept))}
+            sents = kept
         if len(sents) > 1:
             hook = _pick_hook(sents)
             hook_text = hook["text"]
@@ -369,24 +414,111 @@ def autopilot(project, args, ctx):
                                    "duration": 1.2, "scale": 1.3, "reason": "autopilot"})
             project.mutate("Hook and punch-in", apply)
             steps.append("hook up front")
+            breakdown["make_hook"] = {"hook": hook_text}
         if project.words:
-            attempt("captions", lambda: cmds.set_caption_style(
+            attempt("punch-ins", "punch_in", lambda: cmds.punch_in(project, {"count": 3}, ctx))
+            attempt("captions", "set_caption_style", lambda: cmds.set_caption_style(
                 project, {"preset": "tiktok", "highlight": "yellow", "punchlines": True}, ctx))
-        attempt(f"reframed {aspect}", lambda: cmds.reframe(project, {"aspect": aspect}, ctx))
+        if aspect != "source":
+            attempt(f"reframed {aspect}", "reframe", lambda: cmds.reframe(project, {"aspect": aspect}, ctx))
 
-    if not steps:
-        raise CommandError("There was nothing to improve on this clip.")
     after = cmds._plan(project)["out_duration"]
+    return {"steps": steps, "hook": hook_text, "before": before, "after": after, "breakdown": breakdown}
+
+
+def autopilot(project, args, ctx):
+    """Clean up, trim to length, open on the best line, caption and reframe. One undo reverts it all."""
+    project = cmds._require(project)
+    if not project.words and project.transcript.get("status") in ("pending", "running"):
+        raise CommandError("Still transcribing this clip. Give it a few seconds.")
+    aspect = args.get("aspect") or "9:16"
+    seconds = float(args["seconds"]) if args.get("seconds") else None
+    if seconds is not None and seconds < 3:
+        raise CommandError("A short needs at least 3 seconds.")
+    done = _autopilot_pass(project, seconds, aspect, ctx)
+    if not done["steps"]:
+        raise CommandError("There was nothing to improve on this clip.")
+    before, after, steps, hook_text = done["before"], done["after"], done["steps"], done["hook"]
     live.focus = None
     return {
         "result": {"steps": steps, "hook": hook_text, "duration_before": before, "duration_after": after,
+                   "breakdown": done["breakdown"],
                    "undo": "One undo reverts all of it.", "next": "Call export when the user is happy."},
-        "card": [header("Autopilot", icon="sparkle"), kv(("Did", ", ".join(steps)[:64]),
-                                                         ("Opens with", hook_text[:64] or "—")),
+        "card": [header("Autopilot", icon="sparkle"), kv(("Did", cmds.clip(", ".join(steps), 64)),
+                                                         ("Opens with", cmds.clip(hook_text, 64) or "—")),
                  {"type": "stats", "items": [{"label": "Length", "value": f"{fmt(before)}→{fmt(after)}"[:20],
                                               "tone": "good"}]}],
         "message": f"Autopilot: {fmt(before)} → {fmt(after)} · {', '.join(steps)}",
         "seek_out": 0.0,
+    }
+
+
+def _wait_ready(project, timeout: float = 180.0):
+    """Block until the clip is probed and transcribed (or transcription gave up)."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        status = project.meta.get("status")
+        if status == "error":
+            raise CommandError(f"Couldn't read {project.meta.get('filename', 'that video')}: {project.meta.get('error')}")
+        if status == "ready" and project.editlist and project.transcript.get("status") not in ("pending", "running"):
+            return project
+        time.sleep(0.25)
+    raise CommandError("That video is taking too long to prepare. Try again in a minute.")
+
+
+def make_short(project, args, ctx):
+    """Raw footage to finished, exported short in one sentence.
+
+    Opens the newest recording (or the one named), waits for it to be read, then runs the
+    autopilot pass for the target length and exports for every platform asked for.
+    """
+    from . import render  # local: render pulls in Pillow, keep import cost off the hot path
+
+    seconds = float(args.get("seconds") or 30)
+    if seconds < 3:
+        raise CommandError("A short needs at least 3 seconds.")
+    platforms = cmds._platforms(args)
+    aspect = render.PLATFORMS[platforms[0]]["aspect"] or "source"
+    video = str(args.get("video") or "").strip()
+    breakdown: dict[str, dict] = {}
+    opened = None
+    if video or project is None:
+        if not [t for t in library._tokens(video) if t not in LATEST_WORDS]:
+            choice = library.latest()
+        else:
+            choice = next(iter(library.search(video, library.scan())), None)
+        if not choice:
+            raise CommandError(f"I couldn't find a video matching “{video}”." if video and video not in
+                               ("latest", "newest", "last") else "I found no videos to work on.")
+        project, _ = library.open_choice(choice)
+        opened = project.meta.get("filename")
+        breakdown["open_video"] = {}
+        live.focus = None
+    project = _wait_ready(project)
+    if not project.words:
+        raise CommandError("This clip has no transcript, so I can't pick the best lines. Try “remove the dead air”.")
+    done = _autopilot_pass(project, seconds, aspect, ctx)
+    breakdown.update(done["breakdown"])
+    exported = cmds.export_cmd(project, {"platforms": platforms}, ctx)
+    breakdown["export"] = exported["result"]
+    files = exported["exports"]
+    name = project.meta.get("filename", "video")
+    labels = ", ".join(f["label"] for f in files)
+    return {
+        "result": {"video": name, "opened": opened, "steps": done["steps"], "hook": done["hook"],
+                   "duration_before": done["before"], "duration_after": done["after"],
+                   "exports": files, "path": files[0]["path"], "name": files[0]["name"], "label": labels,
+                   "bytes": files[0]["bytes"], "breakdown": breakdown,
+                   "undo": "One undo reverts the edit; the exported files stay."},
+        "card": [header("Short ready", icon="check"),
+                 kv(("From", cmds.clip(name, 64)), ("Opens with", cmds.clip(done["hook"], 64) or "—"), ("Files", labels)),
+                 {"type": "stats", "items": [{"label": "Length", "value": f"{fmt(done['before'])}→{fmt(done['after'])}"[:20],
+                                              "tone": "good"}, {"label": "Steps", "value": str(len(done["steps"]) + 1)}]}],
+        "message": f"Short ready from {name}: {fmt(done['before'])} → {fmt(done['after'])} · {labels}",
+        "seek_out": 0.0,
+        "export": exported["export"],
+        "exports": files,
+        "opened": bool(opened),
     }
 
 
@@ -411,11 +543,13 @@ COMMANDS = {
     "list_videos": list_videos,
     "open_video": open_video,
     "open_url": open_url,
+    "open_studio": open_studio,
     "get_transcript": get_transcript,
     "focus": focus,
     "remove_range": remove_range,
     "keep_sentences": keep_sentences,
     "autopilot": autopilot,
+    "make_short": make_short,
     "show_export": show_export,
 }
 cmds.COMMANDS.update(COMMANDS)

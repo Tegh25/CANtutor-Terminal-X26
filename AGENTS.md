@@ -12,14 +12,16 @@ Folder-specific rules live next to the code: [`voiceos-integration/AGENTS.md`](v
 
 1. Start the backend and web app first (`scripts/dev.sh`, or `powershell -ExecutionPolicy Bypass -File scripts\dev.ps1` on Windows). `GET http://localhost:8000/api/health` must answer.
 2. In `voiceos-integration/`: `bun install`, then `bun connect.ts` (readiness check) and `bun validate.ts && bun test && bun verify.ts`.
-3. Install the folder **inside VoiceOS: Apps → Custom → Install from folder** (VoiceOS 0.1.43), pick `voiceos-integration/`, approve the permissions, make sure it is **On**. The VoiceOS docs say *Settings → Agent Mode → Integrations*; that is wrong for the app. You cannot do this step from a terminal.
-4. After every change to `voiceos.integration.json` or `server.ts`, tell the user to press **Reload** on the integration (tools update on the next turn). Editing the repo does not update an installed copy.
+3. Install it **inside VoiceOS**. If the build has *Apps → Custom → Install from folder*, pick `voiceos-integration/`. VoiceOS 0.1.43 on Windows doesn't: create a throwaway app with *Build anything*, then `bun install-voiceos.ts` (copies Cut! into that app's folder, keeping its id and launcher), then have the user switch the app off and on and click **Try again** (VoiceOS's reload-from-disk; the server exits once on purpose when the manifest changed). See README → Connect VoiceOS.
+4. After every change to `voiceos.integration.json` or `server.ts`, run `bun install-voiceos.ts` again and have the user repeat the off/on + Try again. Editing the repo does not update the installed copy.
 
 ## Do not
 
 - **Do not trust "VoiceOS ran the command".** A generated Integration Studio integration (e.g. "CANtutor Editor", tools `cut_segment`, `inspect_timeline`, `add_chapter_marker`) replies "Action completed" without calling the Cut! backend. Check `%APPDATA%\VoiceOS\logs\main.log` for `Executing custom MCP tool: <id>/<tool>` and make sure `<tool>` is one of ours (`cut_here`, `zoom_here`, `open_video`, …). Tell the user to remove/disable any stand-in before debugging anything else.
 - **Do not run the SDK commands from the VoiceOS "Build with code" page.** `bunx @voiceos/integration-sdk …` is a 404 (not published). `validate.ts` and `verify.ts` replace it, and no documented CLI installs a folder.
-- **Do not edit VoiceOS's own files** (`%APPDATA%\VoiceOS\config.json`, `voiceos.db`). Never change the manifest `id`: VoiceOS keys settings and installs off it.
+- **Do not edit VoiceOS's own files** (`%APPDATA%\VoiceOS\config.json`, `voiceos.db`). Never change the installed manifest `id`: VoiceOS keys settings and installs off it, and its reload refuses an id change. `install-voiceos.ts` keeps it.
+- **Never click Edit or Auto-fix on the installed app in VoiceOS.** They rebuild the folder from the builder's own copy and drop `lib/`.
+- **Don't add voice shortcuts for things the keyboard does faster** (play, pause, split, undo). Holding the key and speaking costs ~6 s through the agent (3.7–7.2 s routing, measured). Voice earns its place on jobs that take minutes by hand. Never show modeled "time saved" numbers in the product; show what was measured.
 - **Do not put macOS bundle ids in hook `apps` lists.** They never match on Windows (VoiceOS reports e.g. `brave`, `chrome.exe`), so the hook silently never fires. The transcript hook has no `apps` filter; `isBrowserInFront()` in `voiceos-integration/lib/fastpath.ts` decides, and fails open when the frontmost app is unknown.
 - **Do not assume the key is `fn`.** The push-to-talk key is the user's VoiceOS setting (Ctrl+Alt on at least one Windows setup). Commands only reach integrations from **Agent Mode**, not plain dictation.
 - **Do not spawn `bun` through `cmd.exe` from tests.** `verify.ts` launches `process.execPath` directly for that reason.
@@ -33,7 +35,7 @@ Folder-specific rules live next to the code: [`voiceos-integration/AGENTS.md`](v
 
 ## Transcription
 
-`CUT_TRANSCRIBER=auto` tries Backboard → OpenAI → local faster-whisper → none. Backboard only returns word timestamps when the options are nested under `voice.stt.provider_options.openai`; otherwise Cut! spreads the plain text over detected speech (`provider: backboard~`), which is approximate. Use `pip install -r backend/requirements-local.txt` + `CUT_TRANSCRIBER=local` to test word-level features without spending Backboard credits. `backend/.env` holds real keys and is git-ignored; never print or commit it.
+`CUT_TRANSCRIBER=local` (default) runs faster-whisper on the CPU from `backend/models/<model>` (fetched once by `python -m cut.models`, which dev.ps1/dev.sh run). Cloud transcription (`backboard`, `openai`) is opt-in only and never a silent fallback. `CUT_LLM=auto` (default) uses Backboard.io when `BACKBOARD_API_KEY` is set (else OpenAI if its key is set, else local keyword matching); a failed call falls back to local. Tests force `CUT_LLM=local` (`tests/conftest.py`). Every input path (typed, studio mic, VoiceOS `direct` tool and whole-edit hook) goes through `backend/cut/intent.py`; add a phrasing there with a test before advertising it (`web/lib/examples.ts` must match `intent.EXAMPLES`). `backend/.env` may hold real keys and is git-ignored; never print or commit it.
 
 ## Testing without VoiceOS
 

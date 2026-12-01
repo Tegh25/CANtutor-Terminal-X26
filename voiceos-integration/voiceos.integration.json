@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
   "id": "com.cantutor.cut",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "name": "Cut!",
-  "summary": "Run a video editor by voice: open footage, point, cut, caption and export. Listens for short editing commands.",
-  "description": "Direct your video like a film director. Say **Open Cut**, **Show my videos**, **Open number two**, then **Cut**, **Zoom here**, **Select sentence three**, **Delete this**, **Edit it for me** or **Export for TikTok**. It starts the editor on this computer, and can list video files in your Movies, Downloads, Desktop and synced cloud folders and read the open video's transcript. Cut! listens to your Agent Mode transcript only for editing commands while a browser is in front, and uses finished turns to learn your editing style.",
+  "summary": "Edit video by intent: one sentence turns raw footage into a captioned, exported short. Listens for editing commands.",
+  "description": "Say what you want, not how to do it. **Turn my latest recording into a TikTok**, **Open with the part about the price**, **Punch in on the key points**, **Export for TikTok, Reels and Shorts**, **Write the caption**. Cut! finds the footage on this computer, edits it in the browser studio and exports in the background, then notifies you. It listens to your Agent Mode transcript only for short editing commands while a browser is in front, adds a one-line note about the open edit so the agent knows what “this video” means, and uses finished turns to learn your editing style.",
   "icon": "icon.svg",
   "homepage": "https://github.com/Tegh25/CANtutor-Terminal-X26",
   "repository": "https://github.com/Tegh25/CANtutor-Terminal-X26",
@@ -101,23 +101,60 @@
       "TikTok",
       "Reels",
       "reframe",
-      "B-roll"
+      "B-roll",
+      "punch in",
+      "Shorts",
+      "hashtags"
     ]
   },
   "tools": [
     {
-      "name": "cut_here",
-      "title": "Cut here",
-      "description": "Split the video at the moment currently playing in the Cut! editor (snapped to the nearest gap between words). Non-destructive and undoable. Use when the user says 'cut', 'cut here', or 'split this' while editing video.",
+      "name": "direct",
+      "title": "Edit the video as asked",
+      "description": "Do what the user asked with their video, in their own words, as one step: e.g. 'Clean up my latest recording, remove the pauses and filler words, add captions and export it', 'remove the part where I introduce myself', 'start with the part where I explain the trick', 'make the cuts less aggressive', 'change the captions to yellow and export again', 'make it vertical'. Cut! parses the sentence itself, opens the newest recording if asked, applies every edit as a single undo step and exports a checked MP4; if any part isn't understood nothing is changed and the reply says which part. Prefer this over chaining other Cut! tools whenever the request has several parts. Runs in the background and sends a 'ready' notification when an export finishes. Works from any app.",
       "inputSchema": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "instruction": {
+            "type": "string",
+            "description": "The user's request, word for word."
+          }
+        },
+        "required": [
+          "instruction"
+        ]
+      },
+      "execution": {
+        "mode": "background",
+        "estimatedDurationMs": 30000
+      }
+    },
+    {
+      "name": "cut_here",
+      "title": "Cut here",
+      "description": "Split the video at the moment currently playing in the Cut! editor (snapped to the nearest gap between words). Non-destructive and undoable. Use when the user says 'cut', 'cut here', or 'split this' while editing video. If the user names a time (\"cut at 22 seconds\"), pass it as `at`; never move the playhead first.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string",
+            "description": "An exact time to act at, as the editor's timeline shows it, e.g. \"22\", \"22 seconds\" or \"1:15\". Absolute from the start of the video, never relative to where it is now. Omit to act where the video is playing."
+          },
+          "timeline": {
+            "type": "string",
+            "enum": [
+              "edited",
+              "original"
+            ],
+            "description": "Which timeline `at` refers to: the edited video the editor shows (default), or the original recording if the user says so."
+          }
+        }
       }
     },
     {
       "name": "delete_here",
       "title": "Delete this part",
-      "description": "Remove the part of the video the user is pointing at in the Cut! editor, or the sentence playing right now. Undoable. Use when the user says 'delete this', 'delete this part', 'remove this', or 'cut this out'.",
+      "description": "Remove the part of the video the user is pointing at in the Cut! editor, or the sentence playing right now. Undoable. Use when the user says 'delete this', 'delete this part', 'remove this', or 'cut this out'. If the user names a time (\"cut at 22 seconds\"), pass it as `at`; never move the playhead first.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -129,6 +166,18 @@
               "clip"
             ],
             "description": "How much to delete: one word, the current sentence (default), or the clip between two cuts."
+          },
+          "at": {
+            "type": "string",
+            "description": "An exact time to act at, as the editor's timeline shows it, e.g. \"22\", \"22 seconds\" or \"1:15\". Absolute from the start of the video, never relative to where it is now. Omit to act where the video is playing."
+          },
+          "timeline": {
+            "type": "string",
+            "enum": [
+              "edited",
+              "original"
+            ],
+            "description": "Which timeline `at` refers to: the edited video the editor shows (default), or the original recording if the user says so."
           }
         }
       }
@@ -136,7 +185,7 @@
     {
       "name": "zoom_here",
       "title": "Zoom here",
-      "description": "Add a punch-in zoom at the moment currently playing in the Cut! editor. Undoable. Use when the user says 'zoom here', 'zoom in', or 'punch in'.",
+      "description": "Add a punch-in zoom at the moment currently playing in the Cut! editor. Undoable. Use when the user says 'zoom here', 'zoom in', or 'punch in'. If the user names a time (\"cut at 22 seconds\"), pass it as `at`; never move the playhead first.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -151,6 +200,18 @@
             "minimum": 0.3,
             "maximum": 10,
             "description": "Seconds the zoom lasts, default 1.2."
+          },
+          "at": {
+            "type": "string",
+            "description": "An exact time to act at, as the editor's timeline shows it, e.g. \"22\", \"22 seconds\" or \"1:15\". Absolute from the start of the video, never relative to where it is now. Omit to act where the video is playing."
+          },
+          "timeline": {
+            "type": "string",
+            "enum": [
+              "edited",
+              "original"
+            ],
+            "description": "Which timeline `at` refers to: the edited video the editor shows (default), or the original recording if the user says so."
           }
         }
       }
@@ -158,7 +219,7 @@
     {
       "name": "slowmo_here",
       "title": "Slow-mo this",
-      "description": "Slow down the moment currently playing in the Cut! editor. Undoable. Use when the user says 'slow-mo this', 'slow this down', or 'slow motion here'.",
+      "description": "Slow down the moment currently playing in the Cut! editor. Undoable. Use when the user says 'slow-mo this', 'slow this down', or 'slow motion here'. If the user names a time (\"cut at 22 seconds\"), pass it as `at`; never move the playhead first.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -173,6 +234,18 @@
             "minimum": 0.3,
             "maximum": 10,
             "description": "Seconds of source video to slow down, default 1.5."
+          },
+          "at": {
+            "type": "string",
+            "description": "An exact time to act at, as the editor's timeline shows it, e.g. \"22\", \"22 seconds\" or \"1:15\". Absolute from the start of the video, never relative to where it is now. Omit to act where the video is playing."
+          },
+          "timeline": {
+            "type": "string",
+            "enum": [
+              "edited",
+              "original"
+            ],
+            "description": "Which timeline `at` refers to: the edited video the editor shows (default), or the original recording if the user says so."
           }
         }
       }
@@ -196,7 +269,7 @@
     {
       "name": "caption_here",
       "title": "Caption here",
-      "description": "Add a pop-up text caption at the moment currently playing in the Cut! editor. Undoable. Use when the user says 'caption ... here', 'put ... on screen', or 'add text ...'.",
+      "description": "Add a pop-up text caption at the moment currently playing in the Cut! editor. Undoable. Use when the user says 'caption ... here', 'put ... on screen', or 'add text ...'. If the user names a time (\"cut at 22 seconds\"), pass it as `at`; never move the playhead first.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -219,6 +292,18 @@
             "minimum": 0.5,
             "maximum": 8,
             "description": "Seconds on screen, default 1.6."
+          },
+          "at": {
+            "type": "string",
+            "description": "An exact time to act at, as the editor's timeline shows it, e.g. \"22\", \"22 seconds\" or \"1:15\". Absolute from the start of the video, never relative to where it is now. Omit to act where the video is playing."
+          },
+          "timeline": {
+            "type": "string",
+            "enum": [
+              "edited",
+              "original"
+            ],
+            "description": "Which timeline `at` refers to: the edited video the editor shows (default), or the original recording if the user says so."
           }
         },
         "required": [
@@ -256,7 +341,7 @@
     {
       "name": "mark_here",
       "title": "Mark this",
-      "description": "Drop a marker at the moment currently playing in the Cut! editor, to come back to later. Use when the user says 'mark this', 'mark here', 'bad take', or 'keep that'.",
+      "description": "Drop a marker at the moment currently playing in the Cut! editor, to come back to later. Use when the user says 'mark this', 'mark here', 'bad take', or 'keep that'. If the user names a time (\"cut at 22 seconds\"), pass it as `at`; never move the playhead first.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -264,6 +349,18 @@
             "type": "string",
             "maxLength": 40,
             "description": "Optional label, e.g. 'bad take' or 'keep'."
+          },
+          "at": {
+            "type": "string",
+            "description": "An exact time to act at, as the editor's timeline shows it, e.g. \"22\", \"22 seconds\" or \"1:15\". Absolute from the start of the video, never relative to where it is now. Omit to act where the video is playing."
+          },
+          "timeline": {
+            "type": "string",
+            "enum": [
+              "edited",
+              "original"
+            ],
+            "description": "Which timeline `at` refers to: the edited video the editor shows (default), or the original recording if the user says so."
           }
         }
       }
@@ -598,7 +695,7 @@
     {
       "name": "playback",
       "title": "Play / pause",
-      "description": "Control playback in the Cut! editor: play, pause, restart from the top, go back or skip ahead a few seconds. Instantly reversible, so no confirmation. Use when the user says 'play', 'pause', 'stop', 'from the top', 'go back five seconds', or 'skip ahead'.",
+      "description": "Play, pause, restart, or skip a RELATIVE amount in the Cut! editor. Use only for 'play', 'pause', 'from the top', 'skip ahead 10 seconds' or 'go back 5 seconds'. For an absolute time ('go to 30 seconds', 'jump to 1:15') use seek, and to act at a time pass `at` to that tool instead. Never chain skips to reach a time.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -626,12 +723,50 @@
       }
     },
     {
-      "name": "export",
-      "title": "Export video",
-      "description": "Render the finished video for a platform and save it as an MP4. TikTok, Reels and Shorts export vertical 1080×1920. Use when the user says 'export', 'export for TikTok', 'render it', or 'I'm done'.",
+      "name": "seek",
+      "title": "Go to a time",
+      "description": "Jump the Cut! editor to an exact time, measured from the start of the video as the editor's timeline shows it. Use when the user says 'go to 30 seconds', 'jump to 1:15', 'go to the start' or 'take me to the 45 second mark'. Absolute, never relative to where the video is now.",
       "inputSchema": {
         "type": "object",
         "properties": {
+          "time": {
+            "type": "string",
+            "description": "The time, e.g. \"30\", \"30 seconds\", \"1:15\" or \"start\"."
+          },
+          "timeline": {
+            "type": "string",
+            "enum": [
+              "edited",
+              "original"
+            ],
+            "description": "Which timeline `at` refers to: the edited video the editor shows (default), or the original recording if the user says so."
+          }
+        },
+        "required": [
+          "time"
+        ]
+      }
+    },
+    {
+      "name": "export",
+      "title": "Export video",
+      "description": "Render the finished video and save it as MP4s for one or more platforms. TikTok, Reels and Shorts share one vertical 1080x1920 render, so asking for all three costs one render. Use when the user says 'export', 'export for TikTok', 'export for TikTok, Reels and Shorts', 'render it' or 'I'm done'.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "platforms": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "tiktok",
+                "reels",
+                "shorts",
+                "youtube"
+              ]
+            },
+            "description": "Every platform the user named, e.g. [\"tiktok\",\"reels\",\"shorts\"]."
+          },
           "platform": {
             "type": "string",
             "enum": [
@@ -640,12 +775,9 @@
               "shorts",
               "youtube"
             ],
-            "description": "Where the video is going."
+            "description": "A single platform (use platforms for several)."
           }
-        },
-        "required": [
-          "platform"
-        ]
+        }
       },
       "execution": {
         "mode": "background",
@@ -658,28 +790,15 @@
           "title": "Export video",
           "children": [
             {
-              "type": "select",
-              "bind": "{{platform}}",
-              "label": "Platform",
-              "required": true,
-              "options": [
-                {
-                  "label": "TikTok (9:16)",
-                  "value": "tiktok"
-                },
-                {
-                  "label": "Instagram Reels (9:16)",
-                  "value": "reels"
-                },
-                {
-                  "label": "YouTube Shorts (9:16)",
-                  "value": "shorts"
-                },
-                {
-                  "label": "YouTube",
-                  "value": "youtube"
-                }
-              ]
+              "type": "chips",
+              "bind": "{{platforms}}",
+              "label": "Platforms",
+              "placeholder": "tiktok, reels, shorts, youtube"
+            },
+            {
+              "type": "text",
+              "text": "Vertical platforms share one render.",
+              "variant": "caption"
             }
           ],
           "footer": [
@@ -1048,6 +1167,127 @@
       }
     },
     {
+      "name": "make_short",
+      "title": "Make a short from raw footage",
+      "description": "Turn raw footage into a finished, exported short in one step: open the user's newest recording (or the one named), cut dead air and filler words, trim to the target length, open on the strongest line, punch in on key points, add word-by-word captions, reframe vertical and export for every platform asked for. Runs in the background and sends a 'ready' notification with Play / Show in folder. Use when the user says 'turn my latest recording into a TikTok', 'make a 30 second short from my last video', 'make this a Reel', or 'edit my newest clip for TikTok and Shorts'. Works from any app; the editor doesn't need to be open.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video": {
+            "type": "string",
+            "description": "Which video: 'latest' for the newest recording, words from its name, or empty for the one already open in Cut!."
+          },
+          "seconds": {
+            "type": "number",
+            "description": "Target length in seconds (default 30)."
+          },
+          "platforms": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "tiktok",
+                "reels",
+                "shorts",
+                "youtube"
+              ]
+            },
+            "description": "Where it's going (default [\"tiktok\"])."
+          }
+        }
+      },
+      "execution": {
+        "mode": "background",
+        "estimatedDurationMs": 90000
+      },
+      "confirmation": {
+        "schemaVersion": 1,
+        "root": {
+          "type": "card",
+          "title": "Make a short",
+          "children": [
+            {
+              "type": "text",
+              "text": "Cuts dead air, leads with the best line, punches in, captions, goes vertical and exports.",
+              "variant": "body"
+            },
+            {
+              "type": "textField",
+              "bind": "{{video}}",
+              "label": "Footage",
+              "placeholder": "latest"
+            },
+            {
+              "type": "textField",
+              "bind": "{{seconds}}",
+              "label": "Length (seconds)",
+              "placeholder": "30"
+            },
+            {
+              "type": "chips",
+              "bind": "{{platforms}}",
+              "label": "Platforms",
+              "placeholder": "tiktok"
+            }
+          ],
+          "footer": [
+            {
+              "type": "actions",
+              "items": [
+                {
+                  "label": "Cancel",
+                  "role": "cancel"
+                },
+                {
+                  "label": "Make it",
+                  "role": "confirm",
+                  "color": "accent"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "punch_in",
+      "title": "Punch in on key points",
+      "description": "Add a short punch-in zoom on each key point of the video (the emphatic payoff words), spaced out so it never feels jumpy. Replaces earlier key-point zooms; one undo removes them all. Use when the user says 'punch in on the key points', 'add zooms on the important parts', 'zoom in on the punchlines' or 'make it more dynamic'.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "number",
+            "description": "How many punch-ins (default: about one per two sentences, max 12)."
+          },
+          "scale": {
+            "type": "number",
+            "description": "Zoom amount, 1.1-1.6 (default 1.25)."
+          }
+        }
+      }
+    },
+    {
+      "name": "write_post",
+      "title": "Write the post caption",
+      "description": "Write the caption, a title and hashtags for the edited video from what it actually says, and copy the caption with hashtags to the clipboard so the user can paste it straight into TikTok, Instagram or YouTube. Use when the user says 'write the caption', 'write a TikTok description', 'give me hashtags' or 'write the post for this'.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "platform": {
+            "type": "string",
+            "enum": [
+              "tiktok",
+              "reels",
+              "shorts",
+              "youtube"
+            ],
+            "description": "Where it's being posted (default tiktok)."
+          }
+        }
+      }
+    },
+    {
       "name": "show_export",
       "title": "Show the export",
       "description": "Show the latest exported file in Finder, or play it. Use when the user says 'show me the export', 'where did it save' or 'play the final video'.",
@@ -1067,61 +1307,6 @@
     }
   ],
   "intents": [
-    {
-      "name": "play_now",
-      "tool": "playback",
-      "description": "Start playback in the Cut! editor.",
-      "utterances": {
-        "en": [
-          "Play",
-          "Play it",
-          "Roll it",
-          "Action"
-        ]
-      },
-      "fixedArgs": {
-        "action": "play"
-      },
-      "response": {
-        "en": "Rolling."
-      }
-    },
-    {
-      "name": "pause_now",
-      "tool": "playback",
-      "description": "Pause playback in the Cut! editor.",
-      "utterances": {
-        "en": [
-          "Pause",
-          "Stop",
-          "Hold on"
-        ]
-      },
-      "fixedArgs": {
-        "action": "pause"
-      },
-      "response": {
-        "en": "Paused."
-      }
-    },
-    {
-      "name": "restart_now",
-      "tool": "playback",
-      "description": "Play the edit from the beginning.",
-      "utterances": {
-        "en": [
-          "From the top",
-          "Play from the start",
-          "Restart"
-        ]
-      },
-      "fixedArgs": {
-        "action": "restart"
-      },
-      "response": {
-        "en": "From the top."
-      }
-    },
     {
       "name": "cut_now",
       "tool": "cut_here",
@@ -1498,6 +1683,93 @@
       },
       "response": {
         "en": "Cleared."
+      }
+    },
+    {
+      "name": "punch_now",
+      "tool": "punch_in",
+      "description": "Punch in on the key points.",
+      "utterances": {
+        "en": [
+          "Punch in on the key points",
+          "Zoom in on the punchlines",
+          "Make it more dynamic"
+        ]
+      },
+      "response": {
+        "en": "Punch-ins added."
+      }
+    },
+    {
+      "name": "post_now",
+      "tool": "write_post",
+      "description": "Write the post caption and copy it.",
+      "utterances": {
+        "en": [
+          "Write the caption",
+          "Write the post",
+          "Give me hashtags"
+        ]
+      },
+      "fixedArgs": {
+        "platform": "tiktok"
+      },
+      "response": {
+        "en": "Caption copied."
+      }
+    },
+    {
+      "name": "seek_now",
+      "tool": "seek",
+      "description": "Go to an exact time.",
+      "utterances": {
+        "en": [
+          "Go to {time}",
+          "Jump to {time}",
+          "Go to {time} seconds",
+          "Jump to {time} seconds"
+        ]
+      },
+      "response": {
+        "en": "Going to {time}."
+      },
+      "slots": {
+        "time": {
+          "type": "string",
+          "required": true,
+          "examples": [
+            "30 seconds",
+            "1:15",
+            "45"
+          ]
+        }
+      }
+    },
+    {
+      "name": "cut_at_now",
+      "tool": "cut_here",
+      "description": "Cut at an exact time.",
+      "utterances": {
+        "en": [
+          "Cut at {at}",
+          "Cut at {at} seconds",
+          "Add a cut at {at}",
+          "Add a cut at {at} seconds"
+        ]
+      },
+      "response": {
+        "en": "Cut at {at}."
+      },
+      "slots": {
+        "at": {
+          "type": "string",
+          "required": true,
+          "examples": [
+            "22 seconds",
+            "1:05",
+            "22"
+          ]
+        }
       }
     }
   ]

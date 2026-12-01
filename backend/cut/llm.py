@@ -1,7 +1,8 @@
 """Semantic commands ("find where I talk about the price", punchlines).
 
-Uses the Backboard.io messages API (spec), falls back to direct OpenAI, and
-finally to a deterministic keyword matcher so the demo never hard-fails.
+With a Backboard.io key in backend/.env (or CUT_LLM=backboard), Backboard answers; with only an
+OpenAI key, OpenAI does. Without a key: a deterministic local keyword matcher (free, private).
+A service receives the transcript text it is asked about, so it is used only once a key is added.
 Model output is untrusted: callers validate indices before using them.
 """
 
@@ -10,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 
 import httpx
 
@@ -34,8 +36,15 @@ def _parse_json(text: str) -> dict | None:
         return None
 
 
+def _why(exc: Exception) -> str:
+    """What went wrong, without echoing request details (the key travels in a header)."""
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    return f"{type(exc).__name__}{f' {status}' if status else ''}"
+
+
 def ask_json(system_prompt: str, content: str) -> dict | None:
-    if config.BACKBOARD_API_KEY:
+    if config.LLM == "backboard" and config.BACKBOARD_API_KEY:
+        started = time.monotonic()
         try:
             r = httpx.post(
                 f"{config.BACKBOARD_URL}/threads/messages",
@@ -55,10 +64,12 @@ def ask_json(system_prompt: str, content: str) -> dict | None:
             body = r.json()
             parsed = _parse_json(body.get("content", "")) if isinstance(body, dict) else None
             if parsed is not None:
+                log.info("[llm] Backboard (%s) answered in %.1fs", config.BACKBOARD_MODEL, time.monotonic() - started)
                 return parsed
+            log.warning("[llm] Backboard answered without JSON; using the local matcher")
         except Exception as exc:
-            log.warning("Backboard LLM failed: %s", exc)
-    if config.OPENAI_API_KEY:
+            log.warning("[llm] Backboard failed (%s); using the local matcher", _why(exc))
+    if config.LLM == "openai" and config.OPENAI_API_KEY:
         try:
             r = httpx.post(
                 "https://api.openai.com/v1/chat/completions",
@@ -74,9 +85,10 @@ def ask_json(system_prompt: str, content: str) -> dict | None:
                 timeout=8,
             )
             r.raise_for_status()
+            log.info("[llm] OpenAI (%s) answered", config.OPENAI_MODEL)
             return _parse_json(r.json()["choices"][0]["message"]["content"])
         except Exception as exc:
-            log.warning("OpenAI LLM failed: %s", exc)
+            log.warning("[llm] OpenAI failed (%s); using the local matcher", _why(exc))
     return None
 
 

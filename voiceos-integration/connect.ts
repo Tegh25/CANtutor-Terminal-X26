@@ -38,13 +38,15 @@ console.log(`\n  backend: ${backend ? "running" : "off"}   editor: ${editor ? st
 
 console.log(`
 Connect to VoiceOS
-  1. Apps → Custom → Install from folder
-  2. Pick ${here}
-  3. Review the permissions, then say “Open Cut” and “Show my videos”
-  If VoiceOS copies the folder elsewhere, set “Cut! project folder” in Configure to:
-     ${root}
+  If your VoiceOS has Apps → Custom → Install from folder: pick ${here}
+  If it doesn't (VoiceOS 0.1.43 on Windows):
+    1. Apps → Custom → Build anything → Create: "one tool named ping that replies pong" → Save & close
+    2. bun install-voiceos.ts        (turns that app into Cut!, keeps VoiceOS's id and launcher)
+    3. In My Apps: switch it off and on, open it, click "Try again"
+  Then say "Turn my latest recording into a TikTok".
 
-Any other MCP client (stdio) can use the same server:
+`);
+console.log(`Any other MCP client (stdio) can use the same server:
 ${JSON.stringify({ mcpServers: { cut: { command: process.execPath, args: [join(here, "server.ts")] } } }, null, 2)}
 `);
 

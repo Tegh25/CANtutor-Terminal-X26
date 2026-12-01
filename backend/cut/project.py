@@ -1,6 +1,6 @@
 """Projects on disk: the upload, its derived media, and the edit list with undo history.
 
-Layout: data/<project_id>/{source.<ext>, proxy.mp4, audio.mp3, meta.json,
+Layout: data/<project_id>/{source.<ext>, proxy.mp4, audio.wav (audio.mp3 in older projects), meta.json,
 transcript.json, silences.json, editlist.json, history.json, exports/}
 """
 
@@ -68,6 +68,12 @@ class Project:
 
     # ------------------------------------------------------------------ paths
     @property
+    def audio_path(self) -> Path:
+        """The extracted audio all timing comes from: audio.wav, or audio.mp3 in older projects."""
+        wav = self.dir / "audio.wav"
+        return wav if wav.exists() or not (self.dir / "audio.mp3").exists() else self.dir / "audio.mp3"
+
+    @property
     def source_path(self) -> Path:
         return self.dir / self.meta["source"]
 
@@ -117,12 +123,17 @@ class Project:
             self._save_editlist()
 
     # ------------------------------------------------------------------ edits
+    @staticmethod
+    def _content(editlist: dict) -> dict:
+        """The edit list without generated ids, so re-running the same request isn't a new step."""
+        return {**editlist, "edits": [{k: v for k, v in e.items() if k != "id"} for e in editlist.get("edits", [])]}
+
     def mutate(self, label: str, fn: Callable[[dict], object]):
-        """Apply fn to a copy of the edit list; commit it as one undo step."""
+        """Apply fn to a copy of the edit list; commit it as one undo step (unless nothing changed)."""
         with self.lock:
             draft = copy.deepcopy(self.editlist)
             result = fn(draft)
-            if draft == self.editlist:
+            if self._content(draft) == self._content(self.editlist):
                 return result
             self.stack = self.stack[: self.pointer + 1]
             self.labels = self.labels[: self.pointer + 1]
@@ -181,6 +192,19 @@ class Project:
             self._save_editlist()
             return self.labels[self.pointer]
 
+    def goto(self, index: int) -> str | None:
+        """Restore the edit as it was after history step `index` (0 = original). Redo still works."""
+        with self.lock:
+            if not 0 <= index < len(self.stack) or index == self.pointer:
+                return None
+            self.pointer = index
+            self.editlist = copy.deepcopy(self.stack[index])
+            self._save_editlist()
+            return self.labels[index]
+
+    def history(self) -> dict:
+        return {"labels": list(self.labels), "pointer": self.pointer}
+
     @property
     def can_undo(self) -> bool:
         return self.pointer > 0
@@ -192,8 +216,14 @@ class Project:
     def exports(self) -> list[dict]:
         out = []
         for p in sorted((self.dir / "exports").glob("*.mp4"), key=lambda x: x.stat().st_mtime, reverse=True):
-            out.append({"name": p.name, "url": f"/files/{self.id}/exports/{p.name}", "bytes": p.stat().st_size,
-                        "path": str(p)})
+            if p.name.startswith("."):
+                continue  # a render still in progress
+            info = {"name": p.name, "url": f"/files/{self.id}/exports/{p.name}", "bytes": p.stat().st_size,
+                    "path": str(p)}
+            side = _read(p.with_suffix(".json"), {})
+            if side.get("verified"):
+                info["verified"] = side["verified"]
+            out.append(info)
         return out
 
 

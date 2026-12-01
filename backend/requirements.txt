@@ -4,4 +4,7 @@ python-multipart>=0.0.9
 httpx>=0.27
 pillow>=10.3
 python-dotenv>=1.0
+# Local speech-to-text on the CPU (free, offline once the model is downloaded).
+faster-whisper>=1.1
+numpy>=1.26
 pytest>=8.0
